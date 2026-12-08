@@ -18,15 +18,13 @@ The local `stask` is the consumer-compiled repository-specific extension seam be
 
 Local extension code composes `template-core` and `template-stask`; it does not fork shared workflow behavior.
 
-- Put generic command, runner, process, filesystem, Git, TOML, and output capabilities in `template-core`.
-- Put reusable standard workflows in their owning `template-rs` domain crate and expose them through `template-cli`.
 - Put repository-specific automation behind `just x <name>` and keep its parser, enum variant, and handler local.
 - Do not depend on `template-cli`, `template-cargo`, `template-docs-engine`, `template-schema-engine`, `template-update`, or compile-time guidance content from the local extension crate.
 - Test reusable behavior beside its owning implementation; local tests cover only extension composition and dispatch.
 
 ## Adding or Changing Automation
 
-For a repository-specific command, define a typed argument parser and handler, lift it with `template_stask::extension_command(...)`, and assemble it through `template_stask::registry(...)`. Keep extension names unique and keep dispatch explicit.
+For a repository-specific command, define a typed argument parser and handler. Keep dispatch explicit.
 
 If more than one repository needs the behavior, stop treating it as a local extension. Implement it in the capability-owning `template-rs` crate, add behavioral tests there, and register the finished standard command through `template-cli`.
 
@@ -45,6 +43,8 @@ Reject duplicate extension names during registry construction, before parsing or
 ## Command Execution
 
 Use `CommandContext` and the generic process, filesystem, and output capabilities exposed by `template-core` instead of building shell strings or direct-printing from handlers. Pass programs and arguments separately, preserve the selected color policy, and keep effect boundaries observable in tests.
+
+Reusable process and clock contracts belong to `strict-standard`. Use `strict_test_support::RecordingEffects` for deterministic observations and the capture, binary provisioning or re-execution fixtures from `strict-test-support` when a real child process is needed.
 
 Classify non-zero exits in the layer that executes the process. Preserve source errors across the local adapter boundary rather than relabeling a dependency-owned failure. Use tolerant probes only when absence is an explicitly supported state and report the resulting skip clearly.
 

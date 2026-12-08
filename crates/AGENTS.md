@@ -56,5 +56,5 @@ Do not use this tree to bypass workspace policy. Every crate compiles under the 
 - Simplifying assumptions are either removed, made configurable, or documented as supported constraints.
 - Public functions have examples where examples would help users discover the API.
 - Error variants are actionable enough for callers and tests cover the important failure modes.
-- Dependencies are intentional, licensed under the workspace policy, declared in the root `[workspace.dependencies]`, and opted into by crates that use them.
+- Dependencies are intentional and licensed under the workspace policy.
 - README or root documentation is updated if the crate becomes a supported workspace surface.
