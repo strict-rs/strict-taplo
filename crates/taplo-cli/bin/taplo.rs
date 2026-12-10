@@ -28,6 +28,11 @@ async fn main() -> ExitCode {
 }
 
 /// Render one typed CLI failure at the native binary boundary.
+#[allow(
+  clippy::single_call_fn,
+  reason = "This function writes the `error: ` prefix, the message and a newline to any writer. The binary's tests pass an in-memory \
+            writer and a rejecting writer to it."
+)]
 fn write_cli_error(writer: &mut impl Write, error: &CliError) -> io::Result<()> {
   writer.write_all(b"error: ")?;
   writer.write_all(error.to_string().as_bytes())?;
@@ -35,6 +40,11 @@ fn write_cli_error(writer: &mut impl Write, error: &CliError) -> io::Result<()> 
 }
 
 /// Parse, initialize, and execute one native CLI invocation.
+#[allow(
+  clippy::single_call_fn,
+  reason = "This function owns argument parsing, logging setup and command execution for one invocation. `main` maps its result to the \
+            exit code."
+)]
 fn run() -> LocalCommandFuture<'static, Result<(), CliError>> {
   Box::pin(async {
     let cli = TaploArgs::parse();
@@ -67,6 +77,9 @@ mod tests {
   /// Complete typed error, write result, and bytes observed at the binary boundary.
   type ErrorRendering = (CliError, io::Result<()>, Vec<u8>);
 
+  /// Complete typed error and the write result returned by a rejecting writer.
+  type RejectedRendering = (CliError, io::Result<()>);
+
   /// Writer that rejects every byte sequence.
   struct RejectingWriter;
 
@@ -85,31 +98,31 @@ mod tests {
     let mut output = Vec::new();
     let error = CliError::from(CliFailure::NoQueryMatches);
     let written = write_cli_error(&mut output, &error);
-    ensure_that(
+    let accepted = ensure_that(
       (error, written, output),
       "the in-memory CLI writer must accept the rendered error",
-      |&(_, ref written, _)| written.is_ok(),
+      |rendering| rendering.1.is_ok(),
     )
-    .and_then(|observed| {
-      ensure_that(
-        observed,
-        "the binary boundary must preserve the typed error and stable prefix",
-        |&(_, _, ref output)| output == b"error: the query matched no values\n",
-      )
-    })
+    .map_err(Box::new)?;
+    ensure_that(
+      accepted,
+      "the binary boundary must preserve the typed error and stable prefix",
+      |rendering| rendering.2 == b"error: the query matched no values\n",
+    )
     .map(drop)
     .map_err(Box::new)
   }
 
   #[test]
-  fn cli_error_rendering_propagates_writer_failure() -> Result<(), Box<PredicateFailure<(CliError, io::Result<()>)>>> {
+  fn cli_error_rendering_propagates_writer_failure() -> Result<(), Box<PredicateFailure<RejectedRendering>>> {
     let error = CliError::from(CliFailure::NoQueryMatches);
     let written = write_cli_error(&mut RejectingWriter, &error);
     ensure_that(
       (error, written),
       "the binary boundary must not hide an output failure",
-      |&(_, ref written)| {
-        written
+      |rendering| {
+        rendering
+          .1
           .as_ref()
           .is_err_and(|failure| failure.kind() == io::ErrorKind::BrokenPipe)
       },

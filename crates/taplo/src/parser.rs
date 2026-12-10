@@ -1,7 +1,7 @@
 //! Lossless TOML parsing into protocol-checked Rowan syntax trees.
 //!
-//! Recoverable grammar failures become ordered [`crate::parser::Diagnostic`] values while Rowan
-//! builder protocol failures return [`crate::parser::ParseFailure`]. Composite values use
+//! Recoverable grammar failures become ordered [`crate::parser::Diagnostic`] values while lexer
+//! and Rowan builder protocol failures return [`crate::parser::ParseFailure`]. Composite values use
 //! heap-owned frames so deeply nested arrays and inline tables do not recurse through the Rust call
 //! stack.
 
@@ -12,7 +12,9 @@ use std::fmt::Result as FormattingResult;
 use std::mem::replace;
 use std::ops::Range;
 
+pub use logos::BumpError;
 use rowan::BuildError;
+use rowan::CursorError;
 use rowan::GreenNode;
 use rowan::GreenNodeBuilder;
 use rowan::TextRange;
@@ -103,13 +105,16 @@ impl Display for Diagnostic {
 }
 impl StandardError for Diagnostic {}
 
-/// Fatal syntax-tree construction failure.
+/// Fatal lexing or syntax-tree construction failure.
 #[derive(Debug, Clone, Eq, PartialEq, thiserror::Error)]
 #[non_exhaustive]
 pub enum ParseFailure {
   /// Rowan rejected a builder operation or final tree shape.
   #[error("failed to construct the syntax tree: {0}")]
   Build(#[from] BuildError),
+  /// Logos refused to extend a string token through its scanned terminator.
+  #[error("failed to lex the source: {0}")]
+  Lex(#[from] BumpError),
 }
 
 /// Parse a TOML document into a [Rowan green tree](rowan::GreenNode).
@@ -126,11 +131,11 @@ pub enum ParseFailure {
 ///
 /// # Errors
 ///
-/// Returns [`crate::parser::ParseFailure`] when Rowan cannot construct the lossless syntax
-/// tree. Recoverable TOML syntax problems remain available through
-/// [`Parse::diagnostics`].
+/// Returns [`crate::parser::ParseFailure`] when Logos cannot extend a string token or Rowan
+/// cannot construct the lossless syntax tree. Recoverable TOML syntax problems remain available
+/// through [`Parse::diagnostics`].
 pub fn parse(source: &str) -> Result<Parse, ParseFailure> {
-  Parser::new(source).parse()
+  Parser::new(source)?.parse()
 }
 
 /// A hand-written parser that uses the Logos lexer
@@ -160,6 +165,10 @@ impl Parser<'_> {
   /// and key matches.
   ///
   /// It allows a part of glob syntax in identifiers as well.
+  #[allow(
+    clippy::single_call_fn,
+    reason = "the key-only production is the parser's second entry point and enables query key syntax for textual path parsing"
+  )]
   pub(crate) fn parse_key_only(mut self) -> Result<Parse, ParseFailure> {
     self.key_pattern_syntax = true;
     let result = self.with_node(KEY, Self::parse_key);
@@ -177,32 +186,48 @@ impl Parser<'_> {
 type ParserResult<T> = Result<T, ParserControl>;
 
 /// Internal distinction between recoverable syntax control flow and fatal
-/// Rowan construction failures.
+/// lexing or Rowan construction failures.
 #[derive(Debug)]
 enum ParserControl {
   /// Recoverable syntax mismatch already represented by a diagnostic.
   Syntax,
-  /// Fatal Rowan builder failure.
-  Build(BuildError),
+  /// Fatal lexer or Rowan builder failure.
+  Fatal(ParseFailure),
 }
 
 impl From<BuildError> for ParserControl {
   fn from(source: BuildError) -> Self {
-    Self::Build(source)
+    Self::Fatal(ParseFailure::Build(source))
+  }
+}
+
+impl From<BumpError> for ParserControl {
+  fn from(source: BumpError) -> Self {
+    Self::Fatal(ParseFailure::Lex(source))
   }
 }
 
 /// Private typed adapter around Rowan's protocol-checked builder.
-#[derive(Default)]
 struct SyntaxTreeBuilder<'cache> {
   /// Rowan builder that owns the in-progress green tree.
   inner: GreenNodeBuilder<'cache>,
 }
 
 impl SyntaxTreeBuilder<'_> {
+  /// Allocate an empty builder that owns its node cache.
+  #[allow(
+    clippy::single_call_fn,
+    reason = "the adapter's constructor keeps Rowan's fallible builder allocation beside the adapter's other fallible operations"
+  )]
+  fn new() -> Result<SyntaxTreeBuilder<'static>, BuildError> {
+    Ok(SyntaxTreeBuilder {
+      inner: GreenNodeBuilder::new()?,
+    })
+  }
+
   /// Start one syntax node.
-  fn start_node(&mut self, kind: SyntaxKind) {
-    self.inner.start_node(kind.into());
+  fn start_node(&mut self, kind: SyntaxKind) -> Result<(), BuildError> {
+    self.inner.start_node(kind.into())
   }
 
   /// Append one lossless token.
@@ -297,16 +322,16 @@ struct InlineTableState {
 
 impl<'p> Parser<'p> {
   /// Construct a parser with ordinary TOML key syntax and an empty recovery stack.
-  pub(crate) fn new(source: &'p str) -> Self {
-    Parser {
+  pub(crate) fn new(source: &'p str) -> Result<Self, ParseFailure> {
+    Ok(Parser {
       current_token:      None,
       skip_whitespace:    true,
       key_pattern_syntax: false,
       recovery_tokens:    Vec::new(),
       lexer:              SyntaxLexer::new(source),
-      builder:            SyntaxTreeBuilder::default(),
+      builder:            SyntaxTreeBuilder::new()?,
       diagnostics:        Vec::default(),
-    }
+    })
   }
 
   /// Parse a complete document root and publish its diagnostics with the finished tree.
@@ -363,11 +388,11 @@ impl<'p> Parser<'p> {
     self.diagnostics.push(diagnostic.clone());
   }
 
-  /// Ignore a recoverable syntax result while retaining fatal builder failure.
+  /// Ignore a recoverable syntax result while retaining a fatal lexer or builder failure.
   const fn recover(result: ParserResult<()>) -> ParserResult<()> {
     match result {
       Ok(()) | Err(ParserControl::Syntax) => Ok(()),
-      Err(source @ ParserControl::Build(_)) => Err(source),
+      Err(source @ ParserControl::Fatal(_)) => Err(source),
     }
   }
 
@@ -375,18 +400,18 @@ impl<'p> Parser<'p> {
   const fn complete(result: ParserResult<()>) -> Result<(), ParseFailure> {
     match result {
       Ok(()) | Err(ParserControl::Syntax) => Ok(()),
-      Err(ParserControl::Build(source)) => Err(ParseFailure::Build(source)),
+      Err(ParserControl::Fatal(source)) => Err(source),
     }
   }
 
   /// Run one operation inside a balanced syntax node.
   fn with_node<T>(&mut self, kind: SyntaxKind, operation: impl FnOnce(&mut Self) -> ParserResult<T>) -> ParserResult<T> {
-    self.builder.start_node(kind);
+    self.builder.start_node(kind)?;
     let result = operation(self);
     let finish_result = self.builder.finish_node().map_err(ParserControl::from);
 
     match result {
-      Err(source @ ParserControl::Build(_)) => Err(source),
+      Err(source @ ParserControl::Fatal(_)) => Err(source),
       completed_operation => {
         finish_result?;
         completed_operation
@@ -464,7 +489,7 @@ impl<'p> Parser<'p> {
         });
         Err(ParserControl::Syntax)
       }
-      Err(source @ ParserControl::Build(_)) => Err(source),
+      Err(source @ ParserControl::Fatal(_)) => Err(source),
     }
   }
 
@@ -472,7 +497,7 @@ impl<'p> Parser<'p> {
   fn add_token(&mut self) -> ParserResult<()> {
     match self.get_token() {
       Err(ParserControl::Syntax) => Err(ParserControl::Syntax),
-      Err(source @ ParserControl::Build(_)) => Err(source),
+      Err(source @ ParserControl::Fatal(_)) => Err(source),
       Ok(token) => {
         self.builder.token(token, self.lexer.slice())?;
         self.current_token = None;
@@ -503,7 +528,7 @@ impl<'p> Parser<'p> {
   fn token_as_no_step(&mut self, kind: SyntaxKind) -> ParserResult<()> {
     match self.get_token() {
       Err(ParserControl::Syntax) => return Err(ParserControl::Syntax),
-      Err(source @ ParserControl::Build(_)) => return Err(source),
+      Err(source @ ParserControl::Fatal(_)) => return Err(source),
       Ok(_) => {
         self.builder.token(kind, self.lexer.slice())?;
       }
@@ -544,7 +569,8 @@ impl<'p> Parser<'p> {
   /// Advance through comments and optionally hidden whitespace to the next significant token.
   fn step(&mut self) -> ParserResult<()> {
     self.current_token = None;
-    while let Some(token) = self.lexer.next() {
+    while let Some(lexed) = self.lexer.next() {
+      let token = lexed?;
       match token {
         COMMENT => self.append_comment(token)?,
         WHITESPACE if self.skip_whitespace => self.insert_token(token, self.lexer.slice())?,
@@ -628,7 +654,7 @@ impl<'p> Parser<'p> {
     }
     self.finish_root_entry(entry_started)?;
     *not_newline = true;
-    self.builder.start_node(ENTRY);
+    self.builder.start_node(ENTRY)?;
     *entry_started = true;
     let result = self.with_recovery_tokens(&[NEWLINE], Self::parse_entry);
     Self::recover(result)
@@ -651,7 +677,7 @@ impl<'p> Parser<'p> {
       let token = match self.get_token() {
         Ok(token) => token,
         Err(ParserControl::Syntax) => break,
-        Err(source @ ParserControl::Build(_)) => return Err(source),
+        Err(source @ ParserControl::Fatal(_)) => return Err(source),
       };
 
       match token {
@@ -737,7 +763,7 @@ impl<'p> Parser<'p> {
       Ok(token) => Ok(Some(token)),
       Err(ParserControl::Syntax) if after_period => self.error("unexpected end of input").map(|()| None),
       Err(ParserControl::Syntax) => Ok(None),
-      Err(source @ ParserControl::Build(_)) => Err(source),
+      Err(source @ ParserControl::Fatal(_)) => Err(source),
     }
   }
 
@@ -764,7 +790,7 @@ impl<'p> Parser<'p> {
     match self.parse_ident() {
       Ok(()) => {}
       Err(ParserControl::Syntax) => return self.report_error("expected identifier"),
-      Err(source @ ParserControl::Build(_)) => return Err(source),
+      Err(source @ ParserControl::Fatal(_)) => return Err(source),
     }
     *after_period = false;
     Ok(())
@@ -775,7 +801,7 @@ impl<'p> Parser<'p> {
     match self.parse_ident() {
       Ok(()) => {}
       Err(ParserControl::Syntax) => return self.report_error("expected identifier"),
-      Err(source @ ParserControl::Build(_)) => return Err(source),
+      Err(source @ ParserControl::Fatal(_)) => return Err(source),
     }
 
     let mut after_period = false;
@@ -809,7 +835,7 @@ impl<'p> Parser<'p> {
     match self.parse_ident() {
       Ok(()) => {}
       Err(ParserControl::Syntax) => return self.error("expected identifier"),
-      Err(source @ ParserControl::Build(_)) => return Err(source),
+      Err(source @ ParserControl::Fatal(_)) => return Err(source),
     }
     if self.get_token()? != BRACKET_END {
       self.error(r#"expected "]""#)?;
@@ -928,7 +954,7 @@ impl<'p> Parser<'p> {
           had_syntax_error = true;
           self.complete_value_frame(&frame)?;
         }
-        Err(source @ ParserControl::Build(_)) => return Err(source),
+        Err(source @ ParserControl::Fatal(_)) => return Err(source),
       }
     }
 
@@ -979,7 +1005,7 @@ impl<'p> Parser<'p> {
     let token = match self.get_token() {
       Ok(token) => token,
       Err(ParserControl::Syntax) => return self.error("expected value").map(|()| ValueTransition::Complete),
-      Err(source @ ParserControl::Build(_)) => return Err(source),
+      Err(source @ ParserControl::Fatal(_)) => return Err(source),
     };
 
     self.dispatch_value_token(token, phase)
@@ -1062,7 +1088,7 @@ impl<'p> Parser<'p> {
   fn open_composite(&mut self, token: SyntaxKind, phase: &mut ValuePhase) -> ParserResult<ValueTransition> {
     match token {
       BRACKET_START => {
-        self.builder.start_node(ARRAY);
+        self.builder.start_node(ARRAY)?;
         self.must_token_or(BRACKET_START, r#"expected "[""#)?;
         *phase = ValuePhase::Array(ArrayState {
           first:      true,
@@ -1070,7 +1096,7 @@ impl<'p> Parser<'p> {
         });
       }
       BRACE_START => {
-        self.builder.start_node(INLINE_TABLE);
+        self.builder.start_node(INLINE_TABLE)?;
         self.must_token_or(BRACE_START, r#"expected "{""#)?;
         *phase = ValuePhase::InlineTable(InlineTableState {
           expect_comma_or_end: false,
@@ -1097,7 +1123,7 @@ impl<'p> Parser<'p> {
     let token = match self.get_token() {
       Ok(token) => token,
       Err(ParserControl::Syntax) => return self.report_error("unexpected EOF").map(|()| ValueTransition::Complete),
-      Err(source @ ParserControl::Build(_)) => return Err(source),
+      Err(source @ ParserControl::Fatal(_)) => return Err(source),
     };
 
     match token {
@@ -1125,7 +1151,7 @@ impl<'p> Parser<'p> {
         }
 
         self.recovery_tokens.extend_from_slice(&[COMMA, BRACKET_END, NEWLINE]);
-        self.builder.start_node(VALUE);
+        self.builder.start_node(VALUE)?;
         state.first = false;
         state.comma_last = false;
         Ok(ValueTransition::ChildScheduled)
@@ -1138,7 +1164,7 @@ impl<'p> Parser<'p> {
     let token = match self.get_token() {
       Ok(token) => token,
       Err(ParserControl::Syntax) => return self.report_error(r#"expected "}""#).map(|()| ValueTransition::Complete),
-      Err(source @ ParserControl::Build(_)) => return Err(source),
+      Err(source @ ParserControl::Fatal(_)) => return Err(source),
     };
 
     match token {
@@ -1170,12 +1196,12 @@ impl<'p> Parser<'p> {
     }
 
     self.recovery_tokens.extend_from_slice(&[COMMA, BRACE_END]);
-    self.builder.start_node(ENTRY);
+    self.builder.start_node(ENTRY)?;
     let key = self.with_node(KEY, Self::parse_key);
     Self::recover(key)?;
     let equals = self.must_token_or(EQ, r#"expected "=""#);
     Self::recover(equals)?;
-    self.builder.start_node(VALUE);
+    self.builder.start_node(VALUE)?;
 
     state.expect_comma_or_end = true;
     Ok(ValueTransition::ChildScheduled)
@@ -1241,8 +1267,11 @@ impl Parse {
   }
 
   /// Turn the parse into a syntax node.
-  #[must_use]
-  pub fn into_syntax(self) -> SyntaxNode {
+  ///
+  /// # Errors
+  ///
+  /// Returns [`CursorError`] when Rowan cannot allocate the root cursor.
+  pub fn into_syntax(self) -> Result<SyntaxNode, CursorError> {
     SyntaxNode::new_root(self.into_green())
   }
 
@@ -1250,9 +1279,13 @@ impl Parse {
   ///
   /// Any semantic errors that occur will be collected
   /// in the returned DOM node.
-  #[must_use]
-  pub fn into_dom(self) -> dom::node::Node {
-    dom::node_from_syntax(self.into_syntax().into())
+  ///
+  /// # Errors
+  ///
+  /// Returns [`CursorError`] when Rowan cannot allocate the root cursor or cannot step to a
+  /// syntax element while the DOM is constructed.
+  pub fn into_dom(self) -> Result<dom::node::Node, CursorError> {
+    dom::node_from_syntax(self.into_syntax()?.into())
   }
 }
 
@@ -1261,6 +1294,9 @@ impl Parse {
 mod tests {
   use core::fmt::Debug;
 
+  use itertools::process_results;
+  use rowan::BuildError;
+  use rowan::CursorError;
   use rowan::TextRange;
   use rowan::TextSize;
   use strict_test_support::PredicateFailure;
@@ -1286,6 +1322,8 @@ mod tests {
   use crate::syntax::kind::ROOT;
   use crate::syntax::kind::TIME;
   use crate::syntax::kind::VALUE;
+  use crate::test_support::DomFixtureFailure;
+  use crate::test_support::parse_with_dom;
 
   /// Complete parse outcomes retained across one parser scenario.
   type ParsedCases<const N: usize> = [Result<Parse, ParseFailure>; N];
@@ -1295,16 +1333,21 @@ mod tests {
   ///
   /// The parse precedes the DOM so its green root drops while the arena's
   /// parent-before-child syntax guards still exist.
-  type DeepParse = (String, Result<(Parse, Node), ParseFailure>);
+  type DeepParse = (String, Result<(Parse, Node), DomFixtureFailure>);
   /// Concrete native failure retaining the complete deep-tree observation.
   type DeepParseFailure = Box<PredicateFailure<DeepParse>>;
-  /// Native recovery results and diagnostics after a repeated failure.
-  type RecoveryProgress = (
-    ParserResult<SyntaxKind>,
-    [ParserResult<()>; 2],
-    Vec<Diagnostic>,
-    ParserResult<SyntaxKind>,
-  );
+  /// Native parser construction, root opening, recovery results, and diagnostics after a repeated
+  /// failure.
+  type RecoveryProgress = Result<
+    (
+      Result<(), BuildError>,
+      ParserResult<SyntaxKind>,
+      [ParserResult<()>; 2],
+      Vec<Diagnostic>,
+      ParserResult<SyntaxKind>,
+    ),
+    ParseFailure,
+  >;
 
   /// Count diagnostics without consuming their owning parse.
   fn diagnostic_count(parsed: &Parse, message: &str) -> usize {
@@ -1316,13 +1359,18 @@ mod tests {
   }
 
   /// Count syntax elements without consuming the complete parsed observation.
-  fn syntax_kind_count(parsed: &Parse, kind: SyntaxKind) -> usize {
-    parsed
-      .clone()
-      .into_syntax()
-      .descendants_with_tokens()
-      .filter(|element| element.kind() == kind)
-      .count()
+  fn syntax_kind_count(parsed: &Parse, kind: SyntaxKind) -> Result<usize, CursorError> {
+    syntax_kind_texts(parsed, kind).map(|texts| texts.len())
+  }
+
+  /// Render every syntax element of one kind in source order without consuming the parse.
+  fn syntax_kind_texts(parsed: &Parse, kind: SyntaxKind) -> Result<Vec<String>, CursorError> {
+    process_results(parsed.clone().into_syntax()?.descendants_with_tokens(), |elements| {
+      elements
+        .filter(|element| element.kind() == kind)
+        .map(|element| element.to_string())
+        .collect()
+    })
   }
 
   /// Verify missing-separator recovery while retaining both complete parse outcomes.
@@ -1340,7 +1388,7 @@ mod tests {
         let [ref invalid_parse, ref valid_parse] = *observed;
         invalid_parse
           .as_ref()
-          .is_ok_and(|parsed| diagnostic_count(parsed, diagnostic) == 1 && syntax_kind_count(parsed, retained_kind) == retained_count)
+          .is_ok_and(|parsed| diagnostic_count(parsed, diagnostic) == 1 && syntax_kind_count(parsed, retained_kind) == Ok(retained_count))
           && valid_parse
             .as_ref()
             .is_ok_and(|parsed| diagnostic_count(parsed, diagnostic) == 0)
@@ -1371,10 +1419,10 @@ mod tests {
         let [ref array, ref inline] = *observed;
         array
           .as_ref()
-          .is_ok_and(|parsed| syntax_kind_count(parsed, ERROR) == 1 && syntax_kind_count(parsed, VALUE) == 3)
+          .is_ok_and(|parsed| syntax_kind_count(parsed, ERROR) == Ok(1) && syntax_kind_count(parsed, VALUE) == Ok(3))
           && inline
             .as_ref()
-            .is_ok_and(|parsed| syntax_kind_count(parsed, ERROR) == 1 && syntax_kind_count(parsed, ENTRY) == 3)
+            .is_ok_and(|parsed| syntax_kind_count(parsed, ERROR) == Ok(1) && syntax_kind_count(parsed, ENTRY) == Ok(3))
       },
     )
     .map(drop)
@@ -1391,10 +1439,10 @@ mod tests {
         let [ref boundary, ref invalid] = *observed;
         boundary
           .as_ref()
-          .is_ok_and(|parsed| parsed.green().to_string().contains("}\nc = 2") && syntax_kind_count(parsed, ERROR) == 0)
+          .is_ok_and(|parsed| parsed.green().to_string().contains("}\nc = 2") && syntax_kind_count(parsed, ERROR) == Ok(0))
           && invalid
             .as_ref()
-            .is_ok_and(|parsed| syntax_kind_count(parsed, ERROR) == 1 && syntax_kind_count(parsed, ENTRY) == 2)
+            .is_ok_and(|parsed| syntax_kind_count(parsed, ERROR) == Ok(1) && syntax_kind_count(parsed, ENTRY) == Ok(2))
       },
     )
     .map(drop)
@@ -1404,16 +1452,18 @@ mod tests {
   /// Restore nested recovery-token scopes by length without deleting an outer duplicate.
   #[test]
   fn nested_recovery_scopes_restore_outer_tokens() -> Result<(), impl Debug> {
-    let mut parser = Parser::new("");
-    let before = parser.recovery_tokens.clone();
-    let (outer_before, inner, outer_after) = parser.with_recovery_tokens(&[COMMA], |outer| {
-      let entered = outer.recovery_tokens.clone();
-      let nested = outer.with_recovery_tokens(&[COMMA, NEWLINE], |inner| inner.recovery_tokens.clone());
-      (entered, nested, outer.recovery_tokens.clone())
+    let observed = Parser::new("").map(|mut parser| {
+      let before = parser.recovery_tokens.clone();
+      let (outer_before, inner, outer_after) = parser.with_recovery_tokens(&[COMMA], |outer| {
+        let entered = outer.recovery_tokens.clone();
+        let nested = outer.with_recovery_tokens(&[COMMA, NEWLINE], |inner| inner.recovery_tokens.clone());
+        (entered, nested, outer.recovery_tokens.clone())
+      });
+      [before, outer_before, inner, outer_after, parser.recovery_tokens]
     });
     ensure_eq(
-      [before, outer_before, inner, outer_after, parser.recovery_tokens],
-      [vec![], vec![COMMA], vec![COMMA, COMMA, NEWLINE], vec![COMMA], vec![]],
+      observed,
+      Ok([vec![], vec![COMMA], vec![COMMA, COMMA, NEWLINE], vec![COMMA], vec![]]),
       "nested scopes must retain outer duplicates and restore the exact prior recovery stack",
     )
     .map(drop)
@@ -1423,21 +1473,28 @@ mod tests {
   /// Force token progress after an identical recoverable failure repeats at one range.
   #[test]
   fn repeated_same_range_recovery_forces_progress() -> Result<(), Box<PredicateFailure<RecoveryProgress>>> {
-    let mut parser = Parser::new("]");
-    parser.builder.start_node(ROOT);
-    let token = parser.get_token();
-    let failures = parser.with_recovery_tokens(&[BRACKET_END], |scoped| {
-      [scoped.error("expected value"), scoped.error("expected value")]
+    let observed = Parser::new("]").map(|mut parser| {
+      let opened = parser.builder.start_node(ROOT);
+      let token = parser.get_token();
+      let failures = parser.with_recovery_tokens(&[BRACKET_END], |scoped| {
+        [scoped.error("expected value"), scoped.error("expected value")]
+      });
+      let next = parser.get_token();
+      (opened, token, failures, parser.diagnostics, next)
     });
-    let next = parser.get_token();
     ensure_that(
-      (token, failures, parser.diagnostics, next),
+      observed,
       "a repeated recoverable failure must consume its boundary and retain one diagnostic",
-      |observed| {
-        matches!(observed.0, Ok(BRACKET_END))
-          && observed.1.iter().all(|failure| matches!(failure, Err(ParserControl::Syntax)))
-          && observed.2.len() == 1
-          && observed.3.is_err()
+      |result| {
+        let Ok(ref progress) = *result else {
+          return false;
+        };
+
+        progress.0 == Ok(())
+          && matches!(progress.1, Ok(BRACKET_END))
+          && progress.2.iter().all(|failure| matches!(failure, Err(ParserControl::Syntax)))
+          && progress.3.len() == 1
+          && progress.4.is_err()
       },
     )
     .map(drop)
@@ -1447,7 +1504,6 @@ mod tests {
   /// Suppress only adjacent diagnostics whose range and message are both identical.
   #[test]
   fn error_collection_suppresses_only_exact_adjacent_duplicates() -> Result<(), impl Debug> {
-    let mut parser = Parser::new("");
     let first = Diagnostic {
       range:   TextRange::new(TextSize::new(0), TextSize::new(1)),
       message: "first".into(),
@@ -1460,13 +1516,16 @@ mod tests {
       range:   TextRange::new(TextSize::new(1), TextSize::new(2)),
       message: "first".into(),
     };
-    parser.add_diagnostic(&first);
-    parser.add_diagnostic(&first);
-    parser.add_diagnostic(&distinct_message);
-    parser.add_diagnostic(&distinct_range);
+    let observed = Parser::new("").map(|mut parser| {
+      parser.add_diagnostic(&first);
+      parser.add_diagnostic(&first);
+      parser.add_diagnostic(&distinct_message);
+      parser.add_diagnostic(&distinct_range);
+      parser.diagnostics
+    });
     ensure_eq(
-      parser.diagnostics,
-      [first, distinct_message, distinct_range],
+      observed,
+      Ok(vec![first, distinct_message, distinct_range]),
       "only an exact adjacent duplicate may be suppressed",
     )
     .map(drop)
@@ -1480,7 +1539,7 @@ mod tests {
       "root.*[0].1.2", "root..child", "root[0.child", "root.", "root[]", "root child", "+1", "+1.2", "01.2",
     ];
     ensure_that(
-      sources.map(|source| Parser::new(source).parse_key_only()),
+      sources.map(|source| Parser::new(source).and_then(Parser::parse_key_only)),
       "query-key parsing must retain normalized segments and each boundary diagnostic",
       |observed| {
         let [
@@ -1495,15 +1554,7 @@ mod tests {
           ref padded,
         ] = *observed;
         accepted.as_ref().is_ok_and(|parsed| {
-          parsed.diagnostics().is_empty()
-            && parsed
-              .clone()
-              .into_syntax()
-              .descendants_with_tokens()
-              .filter(|element| element.kind() == IDENT)
-              .map(|element| element.to_string())
-              .collect::<Vec<_>>()
-              == ["root", "*", "0", "1", "2"]
+          parsed.diagnostics().is_empty() && syntax_kind_texts(parsed, IDENT).is_ok_and(|segments| segments == ["root", "*", "0", "1", "2"])
         }) && periods
           .as_ref()
           .is_ok_and(|parsed| diagnostic_count(parsed, r#"unexpected ".""#) == 1)
@@ -1539,7 +1590,9 @@ mod tests {
       |observed| {
         let [ref valid, ref header, ref closing, ref numbers, ref zero] = *observed;
         valid.as_ref().is_ok_and(|parsed| {
-          diagnostic_count(parsed, "expected new line") == 0 && syntax_kind_count(parsed, DATE) == 1 && syntax_kind_count(parsed, TIME) == 1
+          diagnostic_count(parsed, "expected new line") == 0
+            && syntax_kind_count(parsed, DATE) == Ok(1)
+            && syntax_kind_count(parsed, TIME) == Ok(1)
         }) && header
           .as_ref()
           .is_ok_and(|parsed| diagnostic_count(parsed, "expected new line") > 0)
@@ -1562,10 +1615,7 @@ mod tests {
 
   /// Parse, preserve, and freeze one deeply nested valid or invalid composite.
   fn ensure_deep_composite(source: String, valid: bool, expected_node: impl FnOnce(&Node) -> bool) -> Result<DeepParse, DeepParseFailure> {
-    let parsed = parse(&source).map(|value| {
-      let root = value.clone().into_dom();
-      (value, root)
-    });
+    let parsed = parse_with_dom(&source, "the deep composite fixture must parse and publish its DOM");
     ensure_that(
       (source, parsed),
       "deep composites must retain diagnostic polarity, exact source, and tolerant DOM kind",

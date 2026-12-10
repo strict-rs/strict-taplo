@@ -2,10 +2,12 @@
 
 use std::mem::take;
 
+use itertools::process_results;
 use lsp_types::FoldingRange;
 use lsp_types::FoldingRangeKind;
 use lsp_types::FoldingRangeParams;
 use taplo::dom::Keys;
+use taplo::rowan::CursorError;
 use taplo::rowan::TextRange;
 use taplo::rowan::TextSize;
 use taplo::syntax::SyntaxElement;
@@ -22,14 +24,27 @@ use taplo_lsp_async::Params;
 use taplo_lsp_async::rpc::RpcError;
 use taplo_lsp_async::util::Mapper;
 use taplo_lsp_async::util::MappingError;
+use thiserror::Error as ThisError;
 
 use crate::world::WorldState;
+
+/// A failed folding-range projection.
+#[derive(Debug, ThisError, Eq, PartialEq)]
+enum FoldingRangeError {
+  /// A source range cannot be represented in LSP coordinates.
+  #[error(transparent)]
+  Mapping(#[from] MappingError),
+  /// Rowan could not step to the syntax that owns a fold.
+  #[error(transparent)]
+  Cursor(#[from] CursorError),
+}
 
 /// Produce tolerant folding ranges for one current document.
 ///
 /// # Errors
 ///
-/// Returns [`RpcError`] when parameters, coordinates, or snapshot freshness cannot be validated.
+/// Returns [`RpcError`] when parameters, syntax navigation, coordinates, or snapshot freshness
+/// cannot be validated.
 macro_rules! define_folding_range_future_family {
   (
     $folding_ranges:ident,
@@ -45,8 +60,8 @@ macro_rules! define_folding_range_future_family {
     ///
     /// # Errors
     ///
-    /// Returns [`RpcError`] when parameters, coordinates, or snapshot freshness cannot be
-    /// validated.
+    /// Returns [`RpcError`] when parameters, syntax navigation, coordinates, or snapshot freshness
+    /// cannot be validated.
     #[allow(clippy::single_call_fn, reason = "one folding-range entry point per execution family, registered exactly once by its runtime family")]
     pub(super) fn $folding_ranges<E: $environment>(
       world: &WorldState<E, $transport<E>>,
@@ -61,7 +76,7 @@ macro_rules! define_folding_range_future_family {
           super::$ensure_current_snapshot(world, &document_uri, &snapshot).await?;
           return Ok(Some(Vec::new()));
         };
-        let ranges = create_folding_ranges(syntax, &snapshot.document.mapper).map_err(|error| super::uri::mapping_rpc_error(&error))?;
+        let ranges = create_folding_ranges(syntax, &snapshot.document.mapper).map_err(|error| RpcError::internal_error().with_details(error.to_string()))?;
         super::$ensure_current_snapshot(world, &document_uri, &snapshot).await?;
         Ok(Some(ranges))
       })
@@ -78,25 +93,27 @@ define_checked_document_handler_execution_families!(
 ///
 /// # Errors
 ///
-/// Returns [`MappingError`] when a source range cannot be represented in LSP coordinates.
+/// Returns [`FoldingRangeError::Mapping`] when a source range cannot be represented in LSP
+/// coordinates, or [`FoldingRangeError::Cursor`] when Rowan cannot step through the syntax tree.
 #[tracing::instrument(skip_all)]
-fn create_folding_ranges(syntax: &SyntaxNode, mapper: &Mapper) -> Result<Vec<FoldingRange>, MappingError> {
+fn create_folding_ranges(syntax: &SyntaxNode, mapper: &Mapper) -> Result<Vec<FoldingRange>, FoldingRangeError> {
   let mut ranges = Vec::new();
   let mut table_headers: Vec<(Keys, TextRange)> = Vec::new();
   let mut last_non_header: Option<TextRange> = None;
   let mut comment_start = None;
   let mut last_comment = None;
 
-  for element in syntax.children_with_tokens() {
+  for step in syntax.children_with_tokens() {
+    let element = step?;
     if matches!(element.kind(), TABLE_HEADER | TABLE_ARRAY_HEADER) {
       flush_comment_block(mapper, &mut comment_start, &mut last_comment, &mut ranges)?;
       let Some(header) = element.as_node() else {
         continue;
       };
-      let Some(key_syntax) = header.first_child() else {
+      let Some(key_syntax) = header.first_child()? else {
         continue;
       };
-      let key = Keys::from_syntax(&key_syntax.into());
+      let key = Keys::from_syntax(&key_syntax.into())?;
       if let Some(content_end) = last_non_header {
         close_completed_table_headers(mapper, &key, content_end, &mut table_headers, &mut ranges)?;
       }
@@ -181,9 +198,9 @@ fn close_completed_table_headers(
   reason = "naming the descendant sweep separates value-owned folds from the header and comment-block bookkeeping that \
             `create_folding_ranges` maintains across top-level elements"
 )]
-fn collect_multiline_value_ranges(node: &SyntaxNode, mapper: &Mapper, ranges: &mut Vec<FoldingRange>) -> Result<(), MappingError> {
-  for descendant in node.descendants_with_tokens() {
-    let Some(source_range) = multiline_value_range(&descendant) else {
+fn collect_multiline_value_ranges(node: &SyntaxNode, mapper: &Mapper, ranges: &mut Vec<FoldingRange>) -> Result<(), FoldingRangeError> {
+  for step in node.descendants_with_tokens() {
+    let Some(source_range) = multiline_value_range(&step?)? else {
       continue;
     };
     if let Some(range) = fold_range(mapper, source_range, FoldingRangeKind::Region, true)? {
@@ -199,14 +216,19 @@ fn collect_multiline_value_ranges(node: &SyntaxNode, mapper: &Mapper, ranges: &m
   reason = "the named classifier states the multiline-value rule once for both the node and token halves of a syntax element, so the \
             traversal loop reads as a single foldable-or-not decision"
 )]
-fn multiline_value_range(element: &SyntaxElement) -> Option<TextRange> {
+fn multiline_value_range(element: &SyntaxElement) -> Result<Option<TextRange>, CursorError> {
   if let Some(array) = element.as_node() {
-    return (array.kind() == ARRAY && array.descendants_with_tokens().any(|descendant| descendant.kind() == NEWLINE))
-      .then(|| array.text_range());
+    if array.kind() != ARRAY {
+      return Ok(None);
+    }
+    let spans_lines = process_results(array.descendants_with_tokens(), |mut descendants| {
+      descendants.any(|descendant| descendant.kind() == NEWLINE)
+    })?;
+    return Ok(spans_lines.then(|| array.text_range()));
   }
-  element.as_token().and_then(|string| {
+  Ok(element.as_token().and_then(|string| {
     (matches!(string.kind(), MULTI_LINE_STRING | MULTI_LINE_STRING_LITERAL) && string.text().contains('\n')).then(|| string.text_range())
-  })
+  }))
 }
 
 /// Flush a contiguous comment block only when it spans multiple lines.
@@ -267,6 +289,7 @@ mod tests {
   use taplo_lsp_async::util::Mapper;
   use taplo_lsp_async::util::MappingError;
 
+  use super::FoldingRangeError;
   use super::create_folding_ranges;
 
   /// Complete parser, mapper, and range observations for one source pair.
@@ -277,18 +300,17 @@ mod tests {
     /// Independently constructed coordinate model or its native failure.
     mapper: Result<Mapper, MappingError>,
     /// Range projection attempted when the coordinate model was constructed.
-    ranges: Option<Result<Vec<FoldingRange>, MappingError>>,
+    ranges: Option<Result<Vec<FoldingRange>, FoldingRangeError>>,
   }
 
   /// Build folding ranges while retaining their parse, coordinate model, and native failures.
   fn ranges(source: &str, mapper_source: &str) -> Result<FoldingObservation, ParseFailure> {
     let parsed = parser::parse(source)?;
-    let syntax = parsed.clone().into_syntax();
     let mapper = Mapper::new_utf16(mapper_source);
-    let ranges = mapper
-      .as_ref()
-      .ok()
-      .map(|coordinates| create_folding_ranges(&syntax, coordinates));
+    let ranges = mapper.as_ref().ok().map(|coordinates| {
+      let syntax = parsed.clone().into_syntax()?;
+      create_folding_ranges(&syntax, coordinates)
+    });
     Ok(FoldingObservation {
       parsed,
       mapper,
@@ -384,16 +406,17 @@ mod tests {
             .ranges
             .as_ref()
             .is_some_and(|mapped| mapped.as_ref().is_ok_and(Vec::is_empty))
-        }) && observed
-          .1
-          .as_ref()
-          .is_ok_and(|unmappable| matches!(unmappable.ranges, Some(Err(MappingError::OffsetOutOfBounds { .. }))))
-          && observed.2.as_ref().is_ok_and(|empty| {
-            empty
-              .ranges
-              .as_ref()
-              .is_some_and(|mapped| mapped.as_ref().is_ok_and(Vec::is_empty))
-          })
+        }) && observed.1.as_ref().is_ok_and(|unmappable| {
+          matches!(
+            unmappable.ranges,
+            Some(Err(FoldingRangeError::Mapping(MappingError::OffsetOutOfBounds { .. })))
+          )
+        }) && observed.2.as_ref().is_ok_and(|empty| {
+          empty
+            .ranges
+            .as_ref()
+            .is_some_and(|mapped| mapped.as_ref().is_ok_and(Vec::is_empty))
+        })
       },
     )
     .map(drop)

@@ -1,0 +1,50 @@
+# ════════════════════════════════════════════════════════════════════════════
+# .config/nextest.toml — configuration for cargo-nextest, the test runner behind
+# `just test`, `just test-all`, `just ci`, `just hack`, `just snap-update` and
+# `just fuzz`.
+#
+#   Docs:      https://nexte.st/docs/configuration/
+#   Reference: https://nexte.st/docs/configuration/reference/
+#
+# THIS IS A TEMPLATE REPO. The active value here is a default inherited by the
+# repos generated from it. A repository changes it by editing its own copy of
+# this file: `just update-template` writes the default only where a repository
+# has no value of its own, and keeps a repository's value everywhere else.
+# ════════════════════════════════════════════════════════════════════════════
+
+
+# ═══════════════════════════════ ACTIVE ════════════════════════════════════
+
+[profile.default]
+
+# slow-timeout --------------------------------------------------------------
+# Report a test as SLOW after each `period`, and terminate it after
+# `terminate-after` periods. A terminated test is reported as TIMEOUT and fails
+# the run.
+#   Default (nextest): a 60s period with no termination, so a test that hangs
+#     holds the whole run open until someone interrupts it.
+#   Why active here: every workflow listed above waits on nextest. Fifteen
+#     minutes is far longer than a healthy test needs and still ends a run that
+#     can never finish.
+#   Without this key: the `template` commands supply the same fifteen-minute
+#     limit themselves, so deleting the key does not remove the limit.
+#   Tuning: raise `terminate-after` for a suite with legitimately long tests, or
+#     give only the slow tests their own limit with an override (see OPTIONAL).
+#   No limit at all: write the period as a plain string.
+#       slow-timeout = "60s"
+#     A table that names only `period` does NOT do this. nextest merges tables
+#     field by field, so `{ period = "60s" }` keeps the `terminate-after` that
+#     `template` supplies and tests are still terminated.
+slow-timeout = { period = "60s", terminate-after = 15 }
+
+
+# ═══════════════ OPTIONAL — uncomment & tune for your repo ══════════════════
+
+# ── A different limit for SELECTED tests ───────────────────────────────────
+# An override applies to the tests its filterset matches and leaves the default
+# above in place for every other test.
+#   Filterset syntax: https://nexte.st/docs/filtersets/
+# Example — give end-to-end tests an hour:
+#   [[profile.default.overrides]]
+#   filter = 'test(/^end_to_end::/)'
+#   slow-timeout = { period = "60s", terminate-after = 60 }

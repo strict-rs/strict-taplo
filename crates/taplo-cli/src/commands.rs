@@ -811,6 +811,10 @@ mod tests {
   );
 
   /// Execute one independent invalid configuration fixture and retain its host and native outcomes.
+  #[allow(
+    clippy::single_call_fn,
+    reason = "This function builds a fresh host and CLI for one row of the invalid-configuration table."
+  )]
   fn configuration_failure((path, contents, reject_read, cwd): (Option<&str>, &[u8], bool, bool)) -> ConfigurationFailure {
     let host = TestEnvironment::default();
     if let Some(target) = path {
@@ -1739,6 +1743,10 @@ array = [1, "two"]
 
   /// Reject ordinary work before initialization, then install deterministic schema configuration.
   #[cfg(feature = "lsp")]
+  #[allow(
+    clippy::single_call_fn,
+    reason = "This function owns protocol requests -1 through 1. It returns the pre-initialization rejection and the schema observations."
+  )]
   async fn initialize_protocol(
     client: &mut BoundedLspClient,
     document_uri: &str,
@@ -1790,6 +1798,10 @@ array = [1, "two"]
   /// Open a real document and observe diagnostics, symbols, folding, and formatting at response
   /// barriers.
   #[cfg(feature = "lsp")]
+  #[allow(
+    clippy::single_call_fn,
+    reason = "This function owns protocol requests 2 through 4. It records the messages observed after the document opens."
+  )]
   async fn open_protocol_document(
     client: &mut BoundedLspClient,
     document_uri: &str,
@@ -1841,6 +1853,10 @@ array = [1, "two"]
 
   /// Preserve schema-dependent absence and the registered semantic-token data collection.
   #[cfg(feature = "lsp")]
+  #[allow(
+    clippy::single_call_fn,
+    reason = "This function owns protocol requests 5 through 8. It requires null results for the schema-dependent requests."
+  )]
   async fn inspect_protocol_document(
     client: &mut BoundedLspClient,
     document: &serde_json::Value,
@@ -1882,6 +1898,10 @@ array = [1, "two"]
 
   /// Prepare a rename target and preserve the resulting workspace edit.
   #[cfg(feature = "lsp")]
+  #[allow(
+    clippy::single_call_fn,
+    reason = "This function owns protocol requests 9 and 10. It returns the prepared rename target with its workspace edit."
+  )]
   async fn rename_protocol_document(
     client: &mut BoundedLspClient,
     document_uri: &str,
@@ -1910,6 +1930,11 @@ array = [1, "two"]
 
   /// Exercise both conversion directions, then shut down and close input after terminal exit.
   #[cfg(feature = "lsp")]
+  #[allow(
+    clippy::single_call_fn,
+    reason = "This function owns the conversion, associated-schema, shutdown and exit messages. It records the result of closing the \
+              client's input."
+  )]
   async fn finish_protocol(client: &mut BoundedLspClient, document_uri: &str) -> Result<Vec<serde_json::Value>, ClientFailure> {
     let mut values = Vec::new();
     for (id, method, source, expected) in [
@@ -1953,6 +1978,11 @@ array = [1, "two"]
 
   /// Drive the bounded protocol phases while the client retains their entire native transcript.
   #[cfg(feature = "lsp")]
+  #[allow(
+    clippy::single_call_fn,
+    reason = "This function runs the five client phases in order as one future. `drive_protocol` races that future against the server \
+              command."
+  )]
   async fn exercise_protocol(client: &mut BoundedLspClient) -> Result<ProtocolChecks, ClientFailure> {
     let document_uri = "file:///workspace/document.toml";
     let document = serde_json::json!({"textDocument": {"uri": document_uri}});
@@ -1967,6 +1997,11 @@ array = [1, "two"]
 
   /// Poll both peers, retaining partial client state when either side fails before shutdown.
   #[cfg(feature = "lsp")]
+  #[allow(
+    clippy::single_call_fn,
+    reason = "This function polls the server command and the client transaction together. It keeps the result that completed when the \
+              other side fails."
+  )]
   fn drive_protocol<'operation>(
     taplo: &'operation mut Taplo<TestEnvironment>,
     client: &'operation mut BoundedLspClient,

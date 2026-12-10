@@ -262,16 +262,18 @@ mod tests {
     let parsed = parser::parse(source);
     let keys = "setting".parse::<Keys>();
     let located = parsed.as_ref().ok().zip(keys.as_ref().ok()).map(|(document, path)| {
-      let dom = document.clone().into_dom();
-      let key = path.iter().find_map(KeyOrIndex::as_key).cloned();
-      let selected = dom.path(path);
-      (dom, key, selected)
+      document.clone().into_dom().map(|dom| {
+        let key = path.iter().find_map(KeyOrIndex::as_key).cloned();
+        let selected = dom.path(path);
+        (dom, key, selected)
+      })
     });
     let mapper = Mapper::new_utf16(source);
     let empty_mapper = Mapper::new_utf16("");
     let schema = json!({ "x-taplo": { "links": { "key": "https://example.com/docs" } } });
     let projections = located
       .as_ref()
+      .and_then(|navigated| navigated.as_ref().ok())
       .and_then(|location| location.1.as_ref())
       .zip(mapper.as_ref().ok())
       .zip(empty_mapper.as_ref().ok())
@@ -293,7 +295,7 @@ mod tests {
         let Ok(ref projected) = links.0 else {
           return false;
         };
-        observed.2.as_ref().is_some_and(|location| location.2.is_some())
+        matches!(observed.2, Some(Ok((_, _, Some(_)))))
           && projected.first().is_some_and(|link| {
             link.range == Range::new(Position::new(0, 0), Position::new(0, 7))
               && link

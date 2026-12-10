@@ -114,11 +114,6 @@ fn js_error(error: impl Display) -> JsError {
   JsError::new(&error.to_string())
 }
 
-/// Serialize a Rust value into its JavaScript wire representation.
-fn js_value(serializable: &impl Serialize) -> Result<JsValue, JsError> {
-  serde_wasm_bindgen::to_value(serializable).map_err(js_error)
-}
-
 /// Byte range exposed by lint diagnostics.
 #[derive(Serialize)]
 struct Range {
@@ -148,9 +143,10 @@ struct LintResult {
 
 /// Serialize a complete lint response for JavaScript.
 fn lint_result(diagnostics: Vec<LintError>) -> Result<JsValue, JsError> {
-  js_value(&LintResult {
+  serde_wasm_bindgen::to_value(&LintResult {
     errors: diagnostics
   })
+  .map_err(js_error)
 }
 
 /// Install the WebAssembly panic-reporting hook once.
@@ -181,7 +177,7 @@ pub fn format(env: JsValue, toml: &str, options: JsValue, config: JsValue) -> Re
   let error_ranges = syntax.diagnostics().iter().map(ParserDiagnostic::range).collect::<Vec<_>>();
 
   formatter::format_with_path_scopes(
-    &syntax.into_dom(),
+    &syntax.into_dom().map_err(js_error)?,
     &format_options,
     &error_ranges,
     configuration.format_scopes(Path::new("")),
@@ -202,6 +198,11 @@ pub fn lint(env: JsValue, toml: String, config: JsValue) -> Promise {
 }
 
 /// Execute one lint operation inside the local WebAssembly capability boundary.
+#[allow(
+  clippy::single_call_fn,
+  reason = "This function parses, validates and schema-checks one document and serializes the diagnostics. The exported `lint` function \
+            turns its future into a JavaScript promise."
+)]
 fn lint_local(host: JsValue, toml: String, configuration_value: JsValue) -> LocalWasmFuture<'static, Result<JsValue, JsError>> {
   Box::pin(async move {
     let (environment, configuration) = prepared_environment(host, configuration_value)?;
@@ -225,7 +226,7 @@ fn lint_local(host: JsValue, toml: String, configuration_value: JsValue) -> Loca
       );
     }
 
-    let dom = syntax.into_dom();
+    let dom = syntax.into_dom().map_err(js_error)?;
 
     if let Err(diagnostics) = dom.validate() {
       return lint_result(
@@ -303,6 +304,11 @@ pub fn run_cli(env: JsValue, args: JsValue) -> Promise {
 
 /// Execute the CLI through its explicit local-capability entry point.
 #[cfg(feature = "cli")]
+#[allow(
+  clippy::single_call_fn,
+  reason = "This function decodes the host and arguments, sets up logging and executes the CLI. The exported `run_cli` function turns its \
+            future into a JavaScript promise."
+)]
 fn run_cli_local(host: JsValue, argument_value: JsValue) -> LocalWasmFuture<'static, Result<(), JsError>> {
   use clap::Parser as _;
   use taplo_cli::Taplo;

@@ -1528,6 +1528,7 @@ mod tests {
   use taplo::parser::Parse;
   use taplo::parser::ParseFailure;
   use taplo::parser::parse;
+  use taplo::rowan::CursorError;
   use thiserror::Error;
   use url::ParseError;
   use url::Url;
@@ -1563,6 +1564,9 @@ mod tests {
     /// A fixture syntax tree could not be built.
     #[error(transparent)]
     Parse(#[from] ParseFailure),
+    /// A fixture syntax tree could not be navigated while its DOM was constructed.
+    #[error(transparent)]
+    Cursor(#[from] CursorError),
     /// A source fixture retained recoverable syntax diagnostics.
     #[error(transparent)]
     Syntax(#[from] Box<PredicateFailure<Parse>>),
@@ -1717,7 +1721,7 @@ mod tests {
     Ok(
       ensure_that(parse(source)?, context, |parsed| parsed.diagnostics().is_empty())
         .map_err(Box::new)?
-        .into_dom(),
+        .into_dom()?,
     )
   }
 
@@ -1848,7 +1852,7 @@ mod tests {
         "the DOM validation fixture must parse cleanly",
       )?;
       let array_path = indexed_keys("values", 1)?;
-      let malformed = parse("values = 999999999999999999999999999999\n")?.into_dom();
+      let malformed = parse("values = 999999999999999999999999999999\n")?.into_dom()?;
       let invalid = schemas
         .validate(&schema_url, &json!({"values": [1, "wrong"], "unexpected": true}))
         .await;

@@ -25,6 +25,7 @@ use taplo::dom::Node;
 use taplo::parser::Parse;
 use taplo::parser::ParseFailure;
 use taplo::parser::parse;
+use taplo::rowan::CursorError;
 use taplo_common::AsyncRwLock;
 use taplo_common::HashMap;
 use taplo_common::IndexMap;
@@ -206,7 +207,7 @@ macro_rules! implement_schema_execution {
 }
 
 /// Select schema operations whose futures may remain on the current thread.
-pub(crate) enum LocalSchemaExecution {}
+pub(crate) struct LocalSchemaExecution;
 
 implement_schema_execution!(
   execution = LocalSchemaExecution,
@@ -220,7 +221,7 @@ implement_schema_execution!(
 
 /// Select schema operations whose futures may cross thread boundaries.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) enum ConcurrentSchemaExecution {}
+pub(crate) struct ConcurrentSchemaExecution;
 
 #[cfg(not(target_arch = "wasm32"))]
 implement_schema_execution!(
@@ -259,6 +260,9 @@ pub enum WorldError {
   /// Syntax-tree construction failed.
   #[error(transparent)]
   Parse(#[from] ParseFailure),
+  /// Rowan could not step to a syntax element while the document DOM was constructed.
+  #[error("failed to navigate the syntax tree: {0}")]
+  Cursor(#[from] CursorError),
   /// Source-to-LSP coordinate construction failed.
   #[error(transparent)]
   Mapping(#[from] MappingError),
@@ -2266,7 +2270,7 @@ impl DocumentState {
   ///
   /// # Errors
   ///
-  /// Returns [`WorldError`] when syntax-tree or coordinate construction fails.
+  /// Returns [`WorldError`] when syntax-tree, DOM, or coordinate construction fails.
   #[cfg(test)]
   pub(crate) fn parse(source: &str) -> Result<Self, WorldError> {
     Self::parse_at(source, Revision::INITIAL)
@@ -2275,7 +2279,7 @@ impl DocumentState {
   /// Parse and retain one document at a committed world revision.
   fn parse_at(source: &str, revision: Revision) -> Result<Self, WorldError> {
     let parse = parse(source)?;
-    let dom = parse.clone().into_dom();
+    let dom = parse.clone().into_dom()?;
     Ok(Self {
       parse,
       dom,

@@ -96,15 +96,6 @@ impl fmt::Debug for JsAsyncRead {
   }
 }
 
-impl JsAsyncRead {
-  /// Construct a reader around a validated callback.
-  fn new(callback: Function) -> Self {
-    Self {
-      operation: JsAsyncOperation::new(callback),
-    }
-  }
-}
-
 impl AsyncRead for JsAsyncRead {
   fn poll_read(mut self: Pin<&mut Self>, context: &mut Context<'_>, buffer: &mut ReadBuf<'_>) -> Poll<io::Result<()>> {
     let Poll::Ready(result) = self.operation.poll_callback(context, &JsValue::from(buffer.remaining())) else {
@@ -115,6 +106,10 @@ impl AsyncRead for JsAsyncRead {
 }
 
 /// Decode one resolved standard-input callback result into the caller's buffer.
+#[allow(
+  clippy::single_call_fn,
+  reason = "This function checks that a resolved chunk is a byte array that fits the buffer and copies it in."
+)]
 fn complete_read(chunk: JsValue, buffer: &mut ReadBuf<'_>) -> io::Result<()> {
   if !chunk.is_instance_of::<Uint8Array>() {
     return Err(io::Error::from(ErrorKind::InvalidData));
@@ -161,6 +156,10 @@ impl AsyncWrite for JsAsyncWrite {
 }
 
 /// Decode one resolved writer callback result into an accepted byte count.
+#[allow(
+  clippy::single_call_fn,
+  reason = "This function decodes the byte count the host reports and rejects a count larger than the supplied buffer."
+)]
 fn complete_write(resolved: JsValue, supplied: usize) -> io::Result<usize> {
   let written = match serde_wasm_bindgen::from_value::<usize>(resolved) {
     Ok(written) => written,
@@ -238,7 +237,9 @@ impl Environment for WasmEnvironment {
   }
 
   fn stdin(&self) -> Self::Stdin {
-    JsAsyncRead::new(self.stdin.clone())
+    JsAsyncRead {
+      operation: JsAsyncOperation::new(self.stdin.clone()),
+    }
   }
 
   fn stdout(&self) -> Self::Stdout {
@@ -346,6 +347,11 @@ fn path_string(path: &Path) -> Result<&str, EnvironmentError> {
 }
 
 /// Invoke `Date.prototype.toISOString` while retaining thrown exceptions as typed failures.
+#[allow(
+  clippy::single_call_fn,
+  reason = "This function calls `toISOString` on a JavaScript `Date` and returns the string it produces. Each failure maps to a typed \
+            environment error."
+)]
 fn date_to_timestamp(javascript_value: &JsValue) -> Result<String, EnvironmentError> {
   let returned = Reflect::get(javascript_value, &JsValue::from_str("toISOString")).map_err(|error| EnvironmentError::Callback {
     name:    "js_now",

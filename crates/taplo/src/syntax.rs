@@ -5,6 +5,7 @@ use core::fmt::Debug;
 use core::fmt::Formatter;
 use core::ops::Range;
 
+use logos::BumpError;
 use logos::Logos;
 
 /// A lossless Rowan syntax kind.
@@ -127,7 +128,7 @@ impl From<SyntaxKind> for rowan::SyntaxKind {
 
 /// Taplo's Rowan language marker.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Lang {}
+pub struct Lang;
 
 impl rowan::Language for Lang {
   type Kind = SyntaxKind;
@@ -148,8 +149,19 @@ pub type SyntaxToken = rowan::SyntaxToken<Lang>;
 /// A typed Rowan syntax node or token.
 pub type SyntaxElement = rowan::NodeOrToken<SyntaxNode, SyntaxToken>;
 
+/// Why the private lexer produced no token at the current position.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum LexFailure {
+  /// No token pattern matched the source, or a string had no terminator.
+  #[default]
+  Unrecognized,
+  /// Logos refused to extend a string token through its scanned terminator.
+  Bump(BumpError),
+}
+
 /// Private Logos token vocabulary, intentionally separate from [`SyntaxKind`].
 #[derive(Logos, Debug, Clone, Copy, PartialEq, Eq)]
+#[logos(error = LexFailure)]
 enum LexToken {
   /// Spaces or horizontal tabs.
   #[regex(r"([ \t])+")]
@@ -284,10 +296,14 @@ impl<'source> SyntaxLexer<'source> {
   }
 
   /// Advance to the next token, mapping it explicitly into [`SyntaxKind`].
-  pub(crate) fn next(&mut self) -> Option<SyntaxKind> {
+  ///
+  /// Source that matches no token is the recoverable `ERROR` kind. A token extension that Logos
+  /// refused is a lexer failure and is returned as the error.
+  pub(crate) fn next(&mut self) -> Option<Result<SyntaxKind, BumpError>> {
     self.inner.next().map(|result| match result {
-      Ok(token) => token.syntax_kind(),
-      Err(()) => SyntaxKind::ERROR,
+      Ok(token) => Ok(token.syntax_kind()),
+      Err(LexFailure::Unrecognized) => Ok(SyntaxKind::ERROR),
+      Err(LexFailure::Bump(source)) => Err(source),
     })
   }
 
@@ -297,7 +313,7 @@ impl<'source> SyntaxLexer<'source> {
   }
 
   /// Return the current token's byte range.
-  pub(crate) fn span(&self) -> Range<usize> {
+  pub(crate) const fn span(&self) -> Range<usize> {
     self.inner.span()
   }
 
@@ -330,13 +346,13 @@ const fn advance_quote_count(quote_count: &mut usize) -> bool {
   clippy::single_call_fn,
   reason = "the named Logos callback owns byte-checked escape parity and basic-string termination"
 )]
-fn lex_string(lexer: &mut logos::Lexer<'_, LexToken>) -> bool {
+fn lex_string(lexer: &mut logos::Lexer<'_, LexToken>) -> Result<(), LexFailure> {
   let mut escaped = false;
   let mut total_len = 0;
 
   for character in lexer.remainder().chars() {
     if !advance_len(&mut total_len, character) {
-      return false;
+      return Err(LexFailure::Unrecognized);
     }
 
     if character == '\\' {
@@ -345,14 +361,13 @@ fn lex_string(lexer: &mut logos::Lexer<'_, LexToken>) -> bool {
     }
 
     if character == '"' && !escaped {
-      lexer.bump(total_len);
-      return true;
+      return lexer.bump(total_len).map_err(LexFailure::Bump);
     }
 
     escaped = false;
   }
 
-  false
+  Err(LexFailure::Unrecognized)
 }
 
 /// Scan a multiline basic string through its complete quote run.
@@ -360,7 +375,7 @@ fn lex_string(lexer: &mut logos::Lexer<'_, LexToken>) -> bool {
   clippy::single_call_fn,
   reason = "the named Logos callback owns multiline basic-string escape parity and legal closing quote runs"
 )]
-fn lex_multi_line_string(lexer: &mut logos::Lexer<'_, LexToken>) -> bool {
+fn lex_multi_line_string(lexer: &mut logos::Lexer<'_, LexToken>) -> Result<(), LexFailure> {
   let mut total_len = 0;
   let mut quote_count = 0;
   let mut escaped = false;
@@ -369,20 +384,19 @@ fn lex_multi_line_string(lexer: &mut logos::Lexer<'_, LexToken>) -> bool {
   for character in lexer.remainder().chars() {
     if quotes_found && character != '"' {
       if quote_count >= 6 {
-        return false;
+        return Err(LexFailure::Unrecognized);
       }
-      lexer.bump(total_len);
-      return true;
+      return lexer.bump(total_len).map_err(LexFailure::Bump);
     }
     if quotes_found {
       if !advance_quote_count(&mut quote_count) || !advance_len(&mut total_len, character) {
-        return false;
+        return Err(LexFailure::Unrecognized);
       }
       continue;
     }
 
     if !advance_len(&mut total_len, character) {
-      return false;
+      return Err(LexFailure::Unrecognized);
     }
 
     if character == '\\' {
@@ -393,7 +407,7 @@ fn lex_multi_line_string(lexer: &mut logos::Lexer<'_, LexToken>) -> bool {
 
     if character == '"' && !escaped {
       if !advance_quote_count(&mut quote_count) {
-        return false;
+        return Err(LexFailure::Unrecognized);
       }
     } else {
       quote_count = 0;
@@ -407,11 +421,10 @@ fn lex_multi_line_string(lexer: &mut logos::Lexer<'_, LexToken>) -> bool {
   }
 
   if !quotes_found || quote_count >= 6 {
-    return false;
+    return Err(LexFailure::Unrecognized);
   }
 
-  lexer.bump(total_len);
-  true
+  lexer.bump(total_len).map_err(LexFailure::Bump)
 }
 
 /// Scan a literal string through its closing quote.
@@ -419,21 +432,20 @@ fn lex_multi_line_string(lexer: &mut logos::Lexer<'_, LexToken>) -> bool {
   clippy::single_call_fn,
   reason = "the named Logos callback owns UTF-8-safe literal-string termination without escape semantics"
 )]
-fn lex_string_literal(lexer: &mut logos::Lexer<'_, LexToken>) -> bool {
+fn lex_string_literal(lexer: &mut logos::Lexer<'_, LexToken>) -> Result<(), LexFailure> {
   let mut total_len = 0;
 
   for character in lexer.remainder().chars() {
     if !advance_len(&mut total_len, character) {
-      return false;
+      return Err(LexFailure::Unrecognized);
     }
 
     if character == '\'' {
-      lexer.bump(total_len);
-      return true;
+      return lexer.bump(total_len).map_err(LexFailure::Bump);
     }
   }
 
-  false
+  Err(LexFailure::Unrecognized)
 }
 
 /// Scan a multiline literal string through its complete quote run.
@@ -441,7 +453,7 @@ fn lex_string_literal(lexer: &mut logos::Lexer<'_, LexToken>) -> bool {
   clippy::single_call_fn,
   reason = "the named Logos callback owns multiline literal-string content quotes and terminator bounds"
 )]
-fn lex_multi_line_string_literal(lexer: &mut logos::Lexer<'_, LexToken>) -> bool {
+fn lex_multi_line_string_literal(lexer: &mut logos::Lexer<'_, LexToken>) -> Result<(), LexFailure> {
   let mut total_len = 0;
   let mut quote_count = 0;
   let mut quotes_found = false;
@@ -449,22 +461,21 @@ fn lex_multi_line_string_literal(lexer: &mut logos::Lexer<'_, LexToken>) -> bool
   for character in lexer.remainder().chars() {
     if quotes_found {
       if character != '\'' {
-        lexer.bump(total_len);
-        return true;
+        return lexer.bump(total_len).map_err(LexFailure::Bump);
       }
       if quote_count > 4 || !advance_quote_count(&mut quote_count) || !advance_len(&mut total_len, character) {
-        return false;
+        return Err(LexFailure::Unrecognized);
       }
       continue;
     }
 
     if !advance_len(&mut total_len, character) {
-      return false;
+      return Err(LexFailure::Unrecognized);
     }
 
     if character == '\'' {
       if !advance_quote_count(&mut quote_count) {
-        return false;
+        return Err(LexFailure::Unrecognized);
       }
     } else {
       quote_count = 0;
@@ -476,18 +487,19 @@ fn lex_multi_line_string_literal(lexer: &mut logos::Lexer<'_, LexToken>) -> bool
   }
 
   if !quotes_found {
-    return false;
+    return Err(LexFailure::Unrecognized);
   }
 
-  lexer.bump(total_len);
-  true
+  lexer.bump(total_len).map_err(LexFailure::Bump)
 }
 
 #[cfg(test)]
 /// Raw-kind stability and private lexer behavior contracts.
 mod tests {
   use core::fmt::Debug;
+  use core::iter::from_fn;
 
+  use logos::BumpError;
   use strict_test_support::ComparisonFailure;
   use strict_test_support::ensure_eq;
   use strict_test_support::ensure_that;
@@ -495,25 +507,29 @@ mod tests {
   use super::SyntaxKind;
   use super::SyntaxLexer;
 
+  /// Every kind the private lexer produced, or the failure that stopped it.
+  type LexedKinds = Result<Vec<SyntaxKind>, BumpError>;
+
   /// Collect the public kinds produced by the private lexer.
-  fn kinds(source: &str) -> Vec<SyntaxKind> {
+  fn kinds(source: &str) -> LexedKinds {
     let mut lexer = SyntaxLexer::new(source);
-    let mut kinds = Vec::new();
-    while let Some(kind) = lexer.next() {
-      kinds.push(kind);
-    }
-    kinds
+    from_fn(|| lexer.next()).collect()
   }
 
-  /// Native observed token sequence paired with its exact expected token.
-  type SingleKindObservation = (Vec<SyntaxKind>, [SyntaxKind; 1]);
+  /// Report whether lexing finished and produced at least one error token.
+  fn has_error_token(lexed: &LexedKinds) -> bool {
+    lexed.as_ref().is_ok_and(|tokens| tokens.contains(&SyntaxKind::ERROR))
+  }
+
+  /// Native lexed outcome paired with its exact expected outcome.
+  type SingleKindObservation = (LexedKinds, LexedKinds);
 
   /// Native operands retained when one-token lexing differs.
-  type SingleKindFailure = ComparisonFailure<Vec<SyntaxKind>, [SyntaxKind; 1]>;
+  type SingleKindFailure = ComparisonFailure<LexedKinds, LexedKinds>;
 
   /// Require one isolated source fragment to produce exactly one kind.
   fn ensure_single_kind(source: &str, expected: SyntaxKind, message: &'static str) -> Result<SingleKindObservation, SingleKindFailure> {
-    ensure_eq(kinds(source), [expected], message)
+    ensure_eq(kinds(source), Ok(vec![expected]), message)
   }
 
   /// Preserve every known raw assignment and round-trip unknown Rowan kinds without loss.
@@ -633,22 +649,25 @@ mod tests {
       "isolated classes and mixed Unicode token boundaries must retain their public kinds",
       |observed| {
         observed.0.iter().all(Result::is_ok)
-          && observed.1
-            == [
-              SyntaxKind::IDENT,
-              SyntaxKind::WHITESPACE,
-              SyntaxKind::EQ,
-              SyntaxKind::WHITESPACE,
-              SyntaxKind::BRACKET_START,
-              SyntaxKind::BOOL,
-              SyntaxKind::COMMA,
-              SyntaxKind::WHITESPACE,
-              SyntaxKind::STRING,
-              SyntaxKind::BRACKET_END,
-              SyntaxKind::WHITESPACE,
-              SyntaxKind::COMMENT,
-              SyntaxKind::NEWLINE,
-            ]
+          && observed.1.as_deref()
+            == Ok(
+              [
+                SyntaxKind::IDENT,
+                SyntaxKind::WHITESPACE,
+                SyntaxKind::EQ,
+                SyntaxKind::WHITESPACE,
+                SyntaxKind::BRACKET_START,
+                SyntaxKind::BOOL,
+                SyntaxKind::COMMA,
+                SyntaxKind::WHITESPACE,
+                SyntaxKind::STRING,
+                SyntaxKind::BRACKET_END,
+                SyntaxKind::WHITESPACE,
+                SyntaxKind::COMMENT,
+                SyntaxKind::NEWLINE,
+              ]
+              .as_slice(),
+            )
       },
     )
     .map(drop)
@@ -667,7 +686,9 @@ mod tests {
       "multiline terminators must distinguish even and odd backslash runs",
       |observed| {
         let [ref even, ref odd, ref broken] = *observed;
-        *even == [SyntaxKind::MULTI_LINE_STRING] && odd.contains(&SyntaxKind::ERROR) && *broken == [SyntaxKind::MULTI_LINE_STRING]
+        even.as_deref() == Ok([SyntaxKind::MULTI_LINE_STRING].as_slice())
+          && has_error_token(odd)
+          && broken.as_deref() == Ok([SyntaxKind::MULTI_LINE_STRING].as_slice())
       },
     )
     .map(drop)
@@ -688,11 +709,9 @@ mod tests {
       "legal content quotes must remain strings while six-quote closing runs must be rejected",
       |observed| {
         let [ref basic, ref literal, ref too_many, ref followed, ref literal_many] = *observed;
-        *basic == [SyntaxKind::MULTI_LINE_STRING]
-          && *literal == [SyntaxKind::MULTI_LINE_STRING_LITERAL]
-          && [too_many, followed, literal_many]
-            .into_iter()
-            .all(|tokens| tokens.contains(&SyntaxKind::ERROR))
+        basic.as_deref() == Ok([SyntaxKind::MULTI_LINE_STRING].as_slice())
+          && literal.as_deref() == Ok([SyntaxKind::MULTI_LINE_STRING_LITERAL].as_slice())
+          && [too_many, followed, literal_many].into_iter().all(has_error_token)
       },
     )
     .map(drop)
@@ -711,15 +730,18 @@ mod tests {
       (unterminated, unrecognized),
       "unterminated strings and unrecognized bytes must retain error tokens",
       |observed| {
-        observed.0.iter().all(|tokens| tokens.contains(&SyntaxKind::ERROR))
-          && observed.1
-            == [
-              SyntaxKind::IDENT,
-              SyntaxKind::WHITESPACE,
-              SyntaxKind::EQ,
-              SyntaxKind::WHITESPACE,
-              SyntaxKind::ERROR,
-            ]
+        observed.0.iter().all(has_error_token)
+          && observed.1.as_deref()
+            == Ok(
+              [
+                SyntaxKind::IDENT,
+                SyntaxKind::WHITESPACE,
+                SyntaxKind::EQ,
+                SyntaxKind::WHITESPACE,
+                SyntaxKind::ERROR,
+              ]
+              .as_slice(),
+            )
       },
     )
     .map(drop)

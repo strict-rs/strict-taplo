@@ -19,6 +19,7 @@ use taplo::dom::RenderError;
 use taplo::formatter::FormatError;
 use taplo::formatter::OptionParseError;
 use taplo::parser::ParseFailure;
+use taplo::rowan::CursorError;
 use taplo_common::config::Config;
 use taplo_common::config::ConfigError;
 use taplo_common::environment::EnvironmentError;
@@ -149,6 +150,9 @@ pub enum CliError {
   /// A parser tree could not be constructed.
   #[error(transparent)]
   Parse(#[from] ParseFailure),
+  /// Rowan could not step to an element of a constructed parser tree.
+  #[error("failed to navigate the syntax tree")]
+  Cursor(#[from] CursorError),
   /// Source formatting failed.
   #[error(transparent)]
   Format(#[from] FormatError),
@@ -279,6 +283,10 @@ pub(crate) fn path_text(path: &Path) -> Result<&str, CliError> {
 
 /// Return the command's built-in default configuration.
 #[must_use]
+#[allow(
+  clippy::single_call_fn,
+  reason = "This public function returns the CLI's built-in configuration with plugins unset. The `config default` command prints it."
+)]
 pub fn default_config() -> Config {
   Config {
     plugins: None,

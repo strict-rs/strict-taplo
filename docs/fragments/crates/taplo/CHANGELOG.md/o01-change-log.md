@@ -9,6 +9,9 @@
 - Freeze the DOM into immutable `Send + Sync` nodes, replace generic indexing with explicit optional queries, and rename semantic errors to `dom::Diagnostic`.
 - Make source formatter entry points and DOM TOML rendering return typed `FormatError` and `RenderError` values.
 - Add `RewriteError::Parse`, remove the obsolete rewrite error alias, and retain atomic source-preserving edit behavior.
+- Return `rowan::CursorError` from `Parse::into_syntax`, `Parse::into_dom`, `Keys::from_syntax`, `format_syntax`, `format_green`, and the `SyntaxExt` methods, and add a `Cursor` variant to `QueryError`, `FormatError`, and `RewriteError`.
+- Return the new `CopyError` from `util::syntax::add_all`.
+- Add `ParseFailure::Lex`, which carries the `logos::BumpError` from a string token that Logos refuses to extend, and re-export that type as `parser::BumpError`.
 
 ### Reliability
 

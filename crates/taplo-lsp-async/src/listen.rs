@@ -688,7 +688,7 @@ mod tests {
 
   #[cfg(feature = "tokio-stdio")]
   /// Initialize request used by the native transport lifecycle fixture.
-  enum TransportInitialize {}
+  struct TransportInitialize;
 
   #[cfg(feature = "tokio-stdio")]
   impl request::Request for TransportInitialize {
@@ -699,7 +699,7 @@ mod tests {
 
   #[cfg(feature = "tokio-stdio")]
   /// Notification whose typed handler deliberately rejects transport work.
-  enum RejectTransportWork {}
+  struct RejectTransportWork;
 
   #[cfg(feature = "tokio-stdio")]
   impl notification::Notification for RejectTransportWork {

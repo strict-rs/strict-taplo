@@ -6,7 +6,7 @@ use url::Url;
 
 /// Notification emitted when a message should also be written to the client's output channel.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum MessageWithOutput {}
+pub struct MessageWithOutput;
 
 /// Severity of a message written to the client's output channel.
 #[derive(Debug, Clone, Copy, Eq, PartialEq, Serialize, Deserialize)]
@@ -49,7 +49,7 @@ pub enum AssociationRule {
 
 /// Notification that installs a schema association.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum AssociateSchema {}
+pub struct AssociateSchema;
 
 /// Parameters for [`AssociateSchema`].
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -74,7 +74,7 @@ impl Notification for AssociateSchema {
 
 /// Notification emitted when a document's effective schema association changes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum DidChangeSchemaAssociation {}
+pub struct DidChangeSchemaAssociation;
 
 /// Parameters for [`DidChangeSchemaAssociation`].
 #[derive(Debug, Clone, Serialize, Deserialize)]

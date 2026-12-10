@@ -1,4 +1,4 @@
-set shell := ["bash", "-eu", "-o", "pipefail", "-c"]
+set shell := ["bash", "--norc", "-eu", "-o", "pipefail", "-c"]
 # Local Windows developers get PowerShell (always present) instead of just's
 # default `sh`; installed `template` workflows remain plain invocations
 # under both shells.
@@ -38,6 +38,7 @@ new *args:
 # tool. Examples: `just lint`, `just lint src`, `just lint src -- --fix`.
 
 # Format the workspace or owning crate with nightly rustfmt.
+# Format the workspace or owning crate.
 fmt *args:
     template fmt --from "{{invocation_directory()}}" {{args}}
 

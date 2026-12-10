@@ -22,8 +22,8 @@ pub(super) fn run(
 ) -> template_core::Result<()> {
   let mut request = context.process_request(program, arguments, color, <_ as Default>::default(), <_ as Default>::default(), &[]);
   request.current_dir = current_dir.map(Path::to_path_buf);
-  let output = context.execute_process(&request)?;
-  drop(require_success(&request, output)?);
+  let observed = context.execute_process(&request)?;
+  drop(require_success(observed)?);
   Ok(())
 }
 

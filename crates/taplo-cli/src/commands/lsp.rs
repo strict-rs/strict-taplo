@@ -15,6 +15,10 @@ use crate::args::LspCommand;
 use crate::args::LspCommandIo;
 
 /// Execute the native concurrent LSP server with this command's actual host environment.
+#[allow(
+  clippy::single_call_fn,
+  reason = "This function is the LSP subcommand's implementation in its own module. `Taplo::execute_lsp` is its caller."
+)]
 pub(super) fn execute_lsp<E>(taplo: &mut Taplo<E>, command: LspCommand) -> LocalCommandFuture<'_, Result<(), CliError>>
 where
   E: LocalEnvironment + ConcurrentEnvironment,

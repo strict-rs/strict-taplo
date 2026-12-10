@@ -143,7 +143,6 @@ impl Config {
   ///
   /// Both key-scoped and whole-document rules are yielded; callers that only want one kind
   /// filter on [`Rule::keys`].
-  #[must_use]
   pub fn rules_for<'r>(&'r self, path: &'r Path) -> impl DoubleEndedIterator<Item = &'r Rule> + Clone + 'r {
     self.rule.iter().filter(|rule| rule.is_included(path))
   }

@@ -401,7 +401,7 @@ mod tests {
 
   use super::Node;
   use super::TomlVisitor;
-  use crate::parser::parse;
+  use crate::test_support::parse_with_dom;
 
   /// Round-trip supported JSON shapes and render detached values as valid TOML.
   #[test]
@@ -432,8 +432,7 @@ mod tests {
   #[test]
   fn invalid_and_conflicting_source_cannot_serialize() -> Result<(), impl Debug> {
     let observed = ["value = 999999999999999999999999999999\n", "value = 1\nvalue = 2\n"].map(|source| {
-      parse(source).map(|parsed| {
-        let node = parsed.clone().into_dom();
+      parse_with_dom(source, "the serialization fixture must parse and publish its DOM").map(|(parsed, node)| {
         let serialized = serde_json::to_value(&node);
         (parsed, node, serialized)
       })

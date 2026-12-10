@@ -12,7 +12,7 @@ use url::Url;
 
 /// Standard document-symbol request using Taplo's modern nested response DTO.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ModernDocumentSymbolRequest {}
+pub struct ModernDocumentSymbolRequest;
 
 impl Request for ModernDocumentSymbolRequest {
   type Params = DocumentSymbolParams;
@@ -45,7 +45,7 @@ pub struct ModernDocumentSymbol {
 
 /// Serialize a TOML text to JSON.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ConvertToJsonRequest {}
+pub struct ConvertToJsonRequest;
 
 /// Parameters for TOML-to-JSON conversion.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -76,7 +76,7 @@ impl Request for ConvertToJsonRequest {
 
 /// Serialize JSON text to TOML.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ConvertToTomlRequest {}
+pub struct ConvertToTomlRequest;
 
 /// Parameters for JSON-to-TOML conversion.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -107,7 +107,7 @@ impl Request for ConvertToTomlRequest {
 
 /// Request all configured schemas visible to one document.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ListSchemasRequest {}
+pub struct ListSchemasRequest;
 
 /// Document whose visible schema associations should be listed.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -143,7 +143,7 @@ pub struct SchemaInfo {
 
 /// Request the selected schema for one document.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum AssociatedSchemaRequest {}
+pub struct AssociatedSchemaRequest;
 
 /// Document whose selected schema should be returned.
 #[derive(Debug, Clone, Serialize, Deserialize)]

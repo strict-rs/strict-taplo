@@ -78,7 +78,7 @@ macro_rules! define_hover_future_family {
           .mapper
           .offset(parameters.text_document_position_params.position)
           .map_err(|error| super::uri::mapping_rpc_error(&error))?;
-        let query = Query::at(&document.dom, offset);
+        let query = Query::at(&document.dom, offset).map_err(super::uri::syntax_rpc_error)?;
         let Some(position) = query.first_matching(|position| position.syntax.kind() == IDENT || is_primitive(position.syntax.kind()))
         else {
           return super::$current_snapshot_response(world, &document_uri, &snapshot, None).await;
@@ -91,8 +91,8 @@ macro_rules! define_hover_future_family {
           return super::$current_snapshot_response(world, &document_uri, &snapshot, None).await;
         };
         let mut keys = position_node.0.clone();
-        if query.header_key().is_some() {
-          let Some(index) = Query::header_identifier_index(&position.syntax) else {
+        if query.header_key().map_err(super::uri::syntax_rpc_error)?.is_some() {
+          let Some(index) = Query::header_identifier_index(&position.syntax).map_err(super::uri::syntax_rpc_error)? else {
             return super::$current_snapshot_response(world, &document_uri, &snapshot, None).await;
           };
           keys = lookup_keys(document.dom.clone(), &Keys::new(keys.into_iter().take(index.saturating_add(1))));

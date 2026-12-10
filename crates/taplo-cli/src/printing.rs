@@ -56,6 +56,11 @@ where
 
 /// Render and write schema-validation diagnostics for one source file.
 #[cfg(feature = "lint")]
+#[allow(
+  clippy::single_call_fn,
+  reason = "This function renders schema-validation diagnostics and writes them to the error stream. The lint command calls it after \
+            schema validation fails."
+)]
 pub(crate) fn print_schema_errors<'operation, E: LocalEnvironment>(
   taplo: &'operation Taplo<E>,
   file: &'operation SimpleFile<&str, &str>,
@@ -81,6 +86,11 @@ fn write_stderr<'operation, E: LocalEnvironment>(
 }
 
 /// Convert parser diagnostics into the codespan reporting model.
+#[allow(
+  clippy::single_call_fn,
+  reason = "This function converts parser diagnostics into codespan diagnostics and keeps one per source range. The diagnostic tests call \
+            it directly."
+)]
 pub(crate) fn parse_error_diagnostics(errors: &[parser::Diagnostic]) -> Result<Vec<Diagnostic<()>>, CliError> {
   errors
     .iter()
@@ -94,6 +104,11 @@ pub(crate) fn parse_error_diagnostics(errors: &[parser::Diagnostic]) -> Result<V
 }
 
 /// Convert one semantic diagnostic into the codespan reporting model.
+#[allow(
+  clippy::single_call_fn,
+  reason = "This function assigns the message and labels for each semantic diagnostic variant. The diagnostic tests call it for each \
+            variant."
+)]
 pub(crate) fn dom_error_diagnostic(error: &dom::Diagnostic) -> Result<Diagnostic<()>, CliError> {
   Ok(match *error {
     dom::Diagnostic::ConflictingKeys {
@@ -144,6 +159,10 @@ pub(crate) fn dom_error_diagnostic(error: &dom::Diagnostic) -> Result<Diagnostic
 
 /// Convert schema-validation failures into the codespan reporting model.
 #[cfg(feature = "lint")]
+#[allow(
+  clippy::single_call_fn,
+  reason = "This function flattens the source ranges of every schema failure into one diagnostic list."
+)]
 pub(crate) fn schema_error_diagnostics(errors: &[NodeValidationError]) -> Result<Vec<Diagnostic<()>>, CliError> {
   errors
     .iter()
@@ -154,6 +173,11 @@ pub(crate) fn schema_error_diagnostics(errors: &[NodeValidationError]) -> Result
 
 /// Render one diagnostic for each source range attached to a message.
 #[cfg(feature = "lint")]
+#[allow(
+  clippy::single_call_fn,
+  reason = "This function creates one diagnostic per source range for a single message. The diagnostic tests call it with explicit and \
+            empty range lists."
+)]
 pub(crate) fn message_diagnostics(message: &str, ranges: impl IntoIterator<Item = TextRange>) -> Result<Vec<Diagnostic<()>>, CliError> {
   ranges
     .into_iter()

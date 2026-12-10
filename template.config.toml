@@ -1,4 +1,4 @@
-schema-version = "0.3.2"
+schema-version = "0.4.0"
 
 [template]
 id = "rust-template"
@@ -110,13 +110,13 @@ id = "strict-adoption"
 path = ".agents/plugins/strict-adoption"
 source = { kind = "git", url = "https://github.com/earthlings-dev/agentic-plugin-strict-adoption.git", branch = "main" }
 
-[deviations.justfile]
-
-[[deviations.justfile.recipes]]
-file = "justfile"
-name = "x"
-reason = "strict-taplo retains a repository-specific extension seam while standard workflows use the installed template binary"
+# strict-taplo retains a repository-specific extension seam while standard workflows use the installed template binary
+[[interaction.rules]]
+selector = { surface = "recipe", file = "justfile", name = "x" }
+behavior = "preserve-native"
 
 [repository]
 stage = "strict"
 dependency-resolution = "registry"
+
+[interaction]

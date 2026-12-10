@@ -275,7 +275,6 @@ impl Node {
   }
 
   /// Iterate over every descendant paired with its semantic path.
-  #[must_use]
   pub fn flat_iter(&self) -> impl DoubleEndedIterator<Item = (Keys, Self)> {
     let mut all = Vec::new();
     let mut pending = Vec::new();
@@ -333,7 +332,6 @@ impl Node {
   ///
   /// `+ use<>` makes the iterator explicitly owned under Rust 2024 capture
   /// rules so callers can invoke this method on temporary nodes.
-  #[must_use]
   pub fn text_ranges(&self, include_children: bool) -> impl ExactSizeIterator<Item = TextRange> + use<> {
     let mut ranges = Vec::with_capacity(1);
     let mut pending = Vec::from([RangeTask::Node {
@@ -374,7 +372,6 @@ impl Node {
   }
 
   /// Iterate over all comments in the containing document.
-  #[must_use]
   pub fn comments(&self) -> impl ExactSizeIterator<Item = Comment> + '_ {
     self.comment_store().all().iter().cloned()
   }
@@ -383,7 +380,6 @@ impl Node {
   ///
   /// These are computed once from the document root and the same values are
   /// returned from every node in that document.
-  #[must_use]
   pub fn header_comments(&self) -> impl ExactSizeIterator<Item = Comment> + '_ {
     self.comment_store().header().iter().cloned()
   }
@@ -790,14 +786,13 @@ mod tests {
   use core::array::from_fn;
   use core::fmt::Debug;
 
-  use strict_test_support::ResultFailure;
   use strict_test_support::ensure_that;
 
   use super::Node;
   use crate::dom::Key;
   use crate::dom::KeyOrIndex;
   use crate::dom::Keys;
-  use crate::parser::ParseFailure;
+  use crate::test_support::DomFixtureFailure;
   use crate::test_support::parse_dom;
 
   /// Return the public variant-predicate results in declaration order.
@@ -834,7 +829,7 @@ mod tests {
 
   /// Parse one source-backed instance of every public node variant without discarding missing
   /// entries.
-  fn variant_fixture() -> Result<[Option<Node>; 8], ResultFailure<ParseFailure>> {
+  fn variant_fixture() -> Result<[Option<Node>; 8], DomFixtureFailure> {
     parse_dom(
       "array = [true]\nboolean = true\nstring = \"text\"\ninteger = 7\nfloat = 1.5\ndate = 1979-05-27\ninvalid = \
        999999999999999999999999999999\n",

@@ -479,13 +479,11 @@ macro_rules! impl_comment_accessors {
   ($name:ident) => {
     impl $name {
       /// Iterate over every source comment in the containing document.
-      #[must_use]
       pub fn comments(&self) -> impl ExactSizeIterator<Item = $crate::dom::Comment> + '_ {
         self.arena.comments.all().iter().cloned()
       }
 
       /// Iterate over comments preceding the first document item.
-      #[must_use]
       pub fn header_comments(&self) -> impl ExactSizeIterator<Item = $crate::dom::Comment> + '_ {
         self.arena.comments.header().iter().cloned()
       }
@@ -697,7 +695,6 @@ impl Key {
     clippy::single_call_fn,
     reason = "the public iterator exposes every merged key occurrence as one stable source-provenance query"
   )]
-  #[must_use]
   pub fn text_ranges(&self) -> impl ExactSizeIterator<Item = TextRange> {
     let mut ranges = Vec::with_capacity(self.inner.additional_syntaxes.len().saturating_add(1));
     if let Some(syntax) = self.syntax() {
@@ -1233,7 +1230,8 @@ mod tests {
   use crate::parser::Diagnostic as ParseDiagnostic;
   use crate::parser::Parse;
   use crate::parser::ParseFailure;
-  use crate::parser::parse;
+  use crate::test_support::DomFixtureFailure;
+  use crate::test_support::parse_with_dom;
 
   /// Require the intended immutable core values to be transferable and shareable.
   fn require_send_sync<T: Send + Sync>() {}
@@ -1242,9 +1240,8 @@ mod tests {
   type DomFixture = (Parse, Node, Result<(), Vec<Diagnostic>>);
 
   /// Parse a fixture without erasing either diagnostic channel.
-  fn dom_fixture(source: &str) -> Result<DomFixture, ParseFailure> {
-    parse(source).map(|parsed| {
-      let root = parsed.clone().into_dom();
+  fn dom_fixture(source: &str) -> Result<DomFixture, DomFixtureFailure> {
+    parse_with_dom(source, "the DOM fixture must parse and publish its DOM").map(|(parsed, root)| {
       let validation = root.validate();
       (parsed, root, validation)
     })

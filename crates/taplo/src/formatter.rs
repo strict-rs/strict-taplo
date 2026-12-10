@@ -12,6 +12,8 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use itertools::Itertools as _;
+use itertools::process_results;
+use rowan::CursorError;
 use rowan::GreenNode;
 use rowan::NodeOrToken;
 use rowan::TextRange;
@@ -185,6 +187,9 @@ pub enum FormatError {
   /// A detached DOM value could not be rendered as TOML.
   #[error(transparent)]
   Render(#[from] dom::RenderError),
+  /// Rowan could not step to an element of the syntax tree being formatted.
+  #[error("failed to navigate the syntax tree: {0}")]
+  Cursor(#[from] CursorError),
 }
 
 impl Default for Options {
@@ -283,13 +288,17 @@ impl Context {
 }
 
 /// Formats a parsed TOML green tree.
+///
+/// # Errors
+///
+/// Returns [`CursorError`] when Rowan cannot allocate the root cursor or cannot step to a syntax
+/// element.
 #[allow(
   clippy::single_call_fn,
-  reason = "the public green-tree entry point preserves the infallible formatting contract for unrooted green nodes"
+  reason = "the public green-tree entry point formats unrooted green nodes without requiring callers to build a syntax root first"
 )]
-#[must_use]
-pub fn format_green(green: GreenNode, options: &Options) -> String {
-  format_syntax(&SyntaxNode::new_root(green), options)
+pub fn format_green(green: GreenNode, options: &Options) -> Result<String, CursorError> {
+  format_syntax(&SyntaxNode::new_root(green)?, options)
 }
 
 /// Parse then format a TOML document, skipping ranges that contain syntax diagnostics.
@@ -297,7 +306,8 @@ pub fn format_green(green: GreenNode, options: &Options) -> String {
 /// # Errors
 ///
 /// Returns [`FormatError::Parse`] when the lossless syntax tree cannot be
-/// constructed.
+/// constructed, or [`FormatError::Cursor`] when Rowan cannot step to a syntax
+/// element.
 pub fn format(src: &str, options: &Options) -> Result<String, FormatError> {
   let parsed = parse(src)?;
 
@@ -306,17 +316,20 @@ pub fn format(src: &str, options: &Options) -> Result<String, FormatError> {
     ..Context::default()
   };
 
-  Ok(format_impl(&parsed.into_syntax(), options, &context))
+  Ok(format_impl(&parsed.into_syntax()?, options, &context)?)
 }
 
 /// Formats a parsed TOML syntax tree.
+///
+/// # Errors
+///
+/// Returns [`CursorError`] when Rowan cannot step to a syntax element.
 #[allow(
   clippy::single_call_fn,
-  reason = "the public syntax-tree entry point preserves the infallible post-construction formatting contract"
+  reason = "the public syntax-tree entry point formats an already-rooted tree and reports only cursor failures"
 )]
-#[must_use]
-pub fn format_syntax(node: &SyntaxNode, options: &Options) -> String {
-  let mut formatted = format_impl(node, options, &Context::default());
+pub fn format_syntax(node: &SyntaxNode, options: &Options) -> Result<String, CursorError> {
+  let mut formatted = format_impl(node, options, &Context::default())?;
 
   formatted = formatted.trim_end().into();
 
@@ -324,7 +337,7 @@ pub fn format_syntax(node: &SyntaxNode, options: &Options) -> String {
     formatted += options.newline();
   }
 
-  formatted
+  Ok(formatted)
 }
 
 /// Formats a DOM root node with given scopes.
@@ -334,7 +347,8 @@ pub fn format_syntax(node: &SyntaxNode, options: &Options) -> String {
 /// # Errors
 ///
 /// Returns [`FormatError::Render`] when a detached DOM cannot be represented
-/// as TOML.
+/// as TOML, or [`FormatError::Cursor`] when Rowan cannot step to a syntax
+/// element.
 pub fn format_with_scopes(dom: &Node, options: &Options, errors: &[TextRange], scopes: ScopedOptions) -> Result<String, FormatError> {
   let context = Context {
     scopes: Rc::new(scopes),
@@ -362,8 +376,9 @@ pub fn format_with_scopes(dom: &Node, options: &Options, errors: &[TextRange], s
 /// # Errors
 ///
 /// Returns [`FormatError::Query`] when a scope is invalid or cannot be queried,
-/// or [`FormatError::Render`] when a detached DOM cannot be represented as
-/// TOML.
+/// [`FormatError::Render`] when a detached DOM cannot be represented as
+/// TOML, or [`FormatError::Cursor`] when Rowan cannot step to a syntax
+/// element.
 #[allow(
   clippy::single_call_fn,
   reason = "the public semantic-path entry point preserves a distinct query-and-render contract for downstream formatters"
@@ -403,9 +418,9 @@ where
 }
 
 /// Format a syntax root and normalize exactly one configured trailing line ending.
-fn format_impl(node: &SyntaxNode, options: &Options, context: &Context) -> String {
+fn format_impl(node: &SyntaxNode, options: &Options, context: &Context) -> Result<String, CursorError> {
   let mut formatted = if node.kind() == ROOT {
-    RootFormatter::new(options, context).format(node)
+    RootFormatter::new(options, context).format(node)?
   } else {
     node.to_string()
   };
@@ -418,14 +433,14 @@ fn format_impl(node: &SyntaxNode, options: &Options, context: &Context) -> Strin
     formatted += options.newline();
   }
 
-  formatted
+  Ok(formatted)
 }
 
 /// Format a syntax-backed DOM root, preserving a detached DOM through its TOML representation.
 fn format_dom(dom: &Node, options: &Options, context: &Context) -> Result<String, FormatError> {
   dom.syntax().and_then(|syntax| syntax.clone().into_node()).map_or_else(
     || dom.to_toml(false, false).map_err(FormatError::from),
-    |syntax| Ok(format_impl(&syntax, options, context)),
+    |syntax| format_impl(&syntax, options, context).map_err(FormatError::from),
   )
 }
 
@@ -525,18 +540,25 @@ fn flush_comments(comments: &mut Vec<String>, formatted: &mut String, context: &
   clippy::single_call_fn,
   reason = "the helper keeps table-prefix history and entry indentation coordinated at the header transition boundary"
 )]
-fn update_table_indentation(context: &mut Context, options: &Options, header: &SyntaxNode, history: &mut Vec<(Keys, usize)>) {
+fn update_table_indentation(
+  context: &mut Context,
+  options: &Options,
+  header: &SyntaxNode,
+  history: &mut Vec<(Keys, usize)>,
+) -> Result<(), CursorError> {
   if options.indent_entries && context.indent_level == 0 {
     context.indent_level = 1;
   }
 
-  let Some(key) = header.first_child().map(|key_node| Keys::from_syntax(&key_node.into())) else {
-    return;
+  let Some(key_node) = header.first_child()? else {
+    return Ok(());
   };
+  let key = Keys::from_syntax(&key_node.into())?;
   if options.indent_tables {
     context.indent_level = table_indent_level(history, &key, usize::from(options.indent_entries));
   }
   history.push((key, context.indent_level));
+  Ok(())
 }
 
 /// Stateful document-root formatter coordinating deferred groups and scoped
@@ -583,21 +605,21 @@ impl<'options> RootFormatter<'options> {
   }
 
   /// Format every direct root child and flush deferred state.
-  fn format(mut self, root: &SyntaxNode) -> String {
-    for element in root.children_with_tokens() {
-      self.element(element);
+  fn format(mut self, root: &SyntaxNode) -> Result<String, CursorError> {
+    for step in root.children_with_tokens() {
+      self.element(step?)?;
     }
     flush_comments(&mut self.comments, &mut self.formatted, &self.context, &self.scoped_options);
-    flush_entries(&mut self.entries, &mut self.formatted, &self.scoped_options, &self.context);
-    self.formatted
+    flush_entries(&mut self.entries, &mut self.formatted, &self.scoped_options, &self.context)?;
+    Ok(self.formatted)
   }
 
   /// Format one direct root child or preserve it when it intersects a parser
   /// diagnostic.
-  fn element(&mut self, element: SyntaxElement) {
+  fn element(&mut self, element: SyntaxElement) -> Result<(), CursorError> {
     if self.context.error_at(element.text_range()) {
       self.formatted.push_str(&element.to_string());
-      return;
+      return Ok(());
     }
     let range = element.text_range();
     match element {
@@ -607,31 +629,35 @@ impl<'options> RootFormatter<'options> {
   }
 
   /// Apply the root transition owned by one syntax node.
-  fn node(&mut self, node: &SyntaxNode, range: TextRange) {
+  fn node(&mut self, node: &SyntaxNode, range: TextRange) -> Result<(), CursorError> {
     match node.kind() {
       TABLE_ARRAY_HEADER | TABLE_HEADER => self.header(node, range),
       ENTRY => self.entry(node, range),
-      _ => self.formatted.push_str(&node.to_string()),
+      _ => {
+        self.formatted.push_str(&node.to_string());
+        Ok(())
+      }
     }
   }
 
   /// Flush a pending entry group and establish one following source-line boundary.
-  fn flush_entry_boundary(&mut self) {
+  fn flush_entry_boundary(&mut self) -> Result<(), CursorError> {
     let had_entries = !self.entries.is_empty();
-    flush_entries(&mut self.entries, &mut self.formatted, &self.scoped_options, &self.context);
+    flush_entries(&mut self.entries, &mut self.formatted, &self.scoped_options, &self.context)?;
     if had_entries {
       self.formatted.push_str(self.scoped_options.newline());
       self.skipped_newlines = 0;
     }
+    Ok(())
   }
 
   /// Flush earlier groups and render one table header.
-  fn header(&mut self, header_node: &SyntaxNode, range: TextRange) {
-    self.flush_entry_boundary();
+  fn header(&mut self, header_node: &SyntaxNode, range: TextRange) -> Result<(), CursorError> {
+    self.flush_entry_boundary()?;
 
     self.scoped_options = self.options.clone();
     self.context.update_options(&mut self.scoped_options, range);
-    update_table_indentation(&mut self.context, &self.scoped_options, header_node, &mut self.table_history);
+    update_table_indentation(&mut self.context, &self.scoped_options, header_node, &mut self.table_history)?;
 
     let mut header_context = self.context.clone();
     if self.scoped_options.indent_entries {
@@ -644,7 +670,7 @@ impl<'options> RootFormatter<'options> {
       self.skipped_newlines = 0;
     }
 
-    let header = format_table_header(header_node, &self.scoped_options, &header_context);
+    let header = format_table_header(header_node, &self.scoped_options, &header_context)?;
     let trailing_comment = header.trailing_comment();
     if self.scoped_options.indent_tables {
       self.formatted.extend(header_context.indent(&self.scoped_options));
@@ -654,10 +680,11 @@ impl<'options> RootFormatter<'options> {
       self.formatted.push(' ');
       self.formatted.push_str(&comment);
     }
+    Ok(())
   }
 
   /// Queue one key/value entry after applying its scoped options.
-  fn entry(&mut self, entry_node: &SyntaxNode, range: TextRange) {
+  fn entry(&mut self, entry_node: &SyntaxNode, range: TextRange) -> Result<(), CursorError> {
     self.scoped_options = self.options.clone();
     self.context.update_options(&mut self.scoped_options, range);
 
@@ -668,33 +695,39 @@ impl<'options> RootFormatter<'options> {
       self.skipped_newlines = 0;
     }
 
-    self.entries.push(format_entry(entry_node, &self.scoped_options, &self.context));
+    self
+      .entries
+      .push(format_entry(entry_node, &self.scoped_options, &self.context)?);
     self.skipped_newlines = self.skipped_newlines.saturating_add(1);
+    Ok(())
   }
 
   /// Apply one root-level token transition.
-  fn token(&mut self, token: &SyntaxToken) {
+  fn token(&mut self, token: &SyntaxToken) -> Result<(), CursorError> {
     match token.kind() {
       NEWLINE => self.newline(token),
       COMMENT => self.comment(token),
-      WHITESPACE => {}
-      _ => self.formatted.push_str(token.text()),
+      WHITESPACE => Ok(()),
+      _ => {
+        self.formatted.push_str(token.text());
+        Ok(())
+      }
     }
   }
 
   /// Apply one newline token, including dangling-newline recovery.
-  fn newline(&mut self, token: &SyntaxToken) {
+  fn newline(&mut self, token: &SyntaxToken) -> Result<(), CursorError> {
     let mut newline_count = token.text().newline_count();
-    if let Some(dangling_count) = dangling_newlines(token) {
+    if let Some(dangling_count) = dangling_newlines(token)? {
       self.dangling_newlines = self.dangling_newlines.saturating_add(dangling_count);
-      return;
+      return Ok(());
     }
     newline_count = newline_count.saturating_add(self.dangling_newlines);
     self.dangling_newlines = 0;
 
     if newline_count > 1 {
       flush_comments(&mut self.comments, &mut self.formatted, &self.context, &self.scoped_options);
-      flush_entries(&mut self.entries, &mut self.formatted, &self.scoped_options, &self.context);
+      flush_entries(&mut self.entries, &mut self.formatted, &self.scoped_options, &self.context)?;
       self.skipped_newlines = 0;
     }
     self.formatted.extend(
@@ -702,13 +735,15 @@ impl<'options> RootFormatter<'options> {
         .scoped_options
         .newlines(newline_count.saturating_sub(self.skipped_newlines)),
     );
+    Ok(())
   }
 
   /// Defer one comment after flushing any entry group that precedes it.
-  fn comment(&mut self, token: &SyntaxToken) {
-    self.flush_entry_boundary();
+  fn comment(&mut self, token: &SyntaxToken) -> Result<(), CursorError> {
+    self.flush_entry_boundary()?;
     self.comments.push(token.text().to_owned());
     self.skipped_newlines = self.skipped_newlines.saturating_add(1);
+    Ok(())
   }
 }
 
@@ -735,7 +770,12 @@ fn table_indent_level(history: &[(Keys, usize)], current_key: &Keys, default_ind
   clippy::single_call_fn,
   reason = "the helper owns the width calculation and multiline re-rendering decision for one deferred entry"
 )]
-fn expand_overwidth_entry(entry: &mut FormattedEntry, indent_chars_count: usize, options: &Options, context: &Context) {
+fn expand_overwidth_entry(
+  entry: &mut FormattedEntry,
+  indent_chars_count: usize,
+  options: &Options,
+  context: &Context,
+) -> Result<(), CursorError> {
   let comment_chars_count = entry
     .comment
     .as_ref()
@@ -759,20 +799,26 @@ fn expand_overwidth_entry(entry: &mut FormattedEntry, indent_chars_count: usize,
     let mut multiline_context = context.clone();
     multiline_context.force_multiline = true;
     let Some(value_syntax) = entry.value_syntax.as_ref() else {
-      return;
+      return Ok(());
     };
-    let formatted_value = format_value(value_syntax, options, &multiline_context);
+    let formatted_value = format_value(value_syntax, options, &multiline_context)?;
     entry.value.clear();
     if let Some(trailing_comment) = formatted_value.trailing_comment() {
       entry.comment = Some(trailing_comment);
     }
     formatted_value.append_to(&mut entry.value);
-    return;
+    return Ok(());
   }
+  Ok(())
 }
 
 /// Flush deferred entries into the formatted string.
-fn flush_entries(entry_group: &mut Vec<FormattedEntry>, formatted: &mut String, options: &Options, context: &Context) {
+fn flush_entries(
+  entry_group: &mut Vec<FormattedEntry>,
+  formatted: &mut String,
+  options: &Options,
+  context: &Context,
+) -> Result<(), CursorError> {
   if options.reorder_keys {
     entry_group.sort();
   }
@@ -783,7 +829,7 @@ fn flush_entries(entry_group: &mut Vec<FormattedEntry>, formatted: &mut String, 
   // We don't take vertical alignment into account for simplicity.
   if options.array_auto_expand {
     for entry in entry_group.iter_mut() {
-      expand_overwidth_entry(entry, indent_chars_count, options, context);
+      expand_overwidth_entry(entry, indent_chars_count, options, context)?;
     }
   }
 
@@ -827,24 +873,25 @@ fn flush_entries(entry_group: &mut Vec<FormattedEntry>, formatted: &mut String, 
     options.newline(),
     " ",
   );
+  Ok(())
 }
 
 /// Format one entry into deferred key, value, and comment columns.
-fn format_entry(node: &SyntaxNode, options: &Options, context: &Context) -> FormattedEntry {
+fn format_entry(node: &SyntaxNode, options: &Options, context: &Context) -> Result<FormattedEntry, CursorError> {
   let mut key = String::new();
   let mut rendered_value = String::new();
   let mut comment = None;
   let mut value_syntax = None;
 
-  for syntax_element in node.children_with_tokens() {
-    match syntax_element {
+  for step in node.children_with_tokens() {
+    match step? {
       NodeOrToken::Node(child_node) => match child_node.kind() {
         KEY => {
-          format_key(&child_node, &mut key, options, context);
+          format_key(&child_node, &mut key, options, context)?;
         }
         VALUE => {
           value_syntax = Some(child_node.clone());
-          let formatted_value = format_value(&child_node, options, context);
+          let formatted_value = format_value(&child_node, options, context)?;
           if let Some(trailing_comment) = formatted_value.trailing_comment() {
             comment = Some(trailing_comment);
           }
@@ -862,20 +909,20 @@ fn format_entry(node: &SyntaxNode, options: &Options, context: &Context) -> Form
 
   let cleaned_key = key.replace(['\'', '"'], "").split('.').map(ToOwned::to_owned).collect();
 
-  FormattedEntry {
+  Ok(FormattedEntry {
     value_syntax,
     key,
     cleaned_key,
     value: rendered_value,
     comment,
-  }
+  })
 }
 
 /// Append a key without whitespace around its identifiers and periods.
-fn format_key(node: &SyntaxNode, formatted: &mut String, _options: &Options, _context: &Context) {
+fn format_key(node: &SyntaxNode, formatted: &mut String, _options: &Options, _context: &Context) -> Result<(), CursorError> {
   // Idents and periods without whitespace
-  for syntax_element in node.children_with_tokens() {
-    match syntax_element {
+  for step in node.children_with_tokens() {
+    match step? {
       NodeOrToken::Node(_) => {}
       NodeOrToken::Token(token) => match token.kind() {
         WHITESPACE | NEWLINE => {}
@@ -885,28 +932,29 @@ fn format_key(node: &SyntaxNode, formatted: &mut String, _options: &Options, _co
       },
     }
   }
+  Ok(())
 }
 
 /// Format one value and return any trailing comment to its owning entry or array item.
-fn format_value(node: &SyntaxNode, options: &Options, context: &Context) -> FormattedValue {
+fn format_value(node: &SyntaxNode, options: &Options, context: &Context) -> Result<FormattedValue, CursorError> {
   let mut rendered_value = String::new();
   let mut comment = None;
 
   let mut scoped_options = options.clone();
   context.update_options(&mut scoped_options, node.text_range());
 
-  for syntax_element in node.children_with_tokens() {
-    match syntax_element {
+  for step in node.children_with_tokens() {
+    match step? {
       NodeOrToken::Node(child_node) => match child_node.kind() {
         ARRAY => {
-          let formatted = ArrayFormatter::new(&child_node, &scoped_options, context).format(&child_node);
+          let formatted = ArrayFormatter::new(&child_node, &scoped_options, context)?.format(&child_node)?;
           if let Some(trailing_comment) = formatted.trailing_comment() {
             comment = Some(trailing_comment);
           }
           formatted.append_to(&mut rendered_value);
         }
         INLINE_TABLE => {
-          let formatted = format_inline_table(&child_node, &scoped_options, context);
+          let formatted = format_inline_table(&child_node, &scoped_options, context)?;
           if let Some(trailing_comment) = formatted.trailing_comment() {
             comment = Some(trailing_comment);
           }
@@ -926,7 +974,7 @@ fn format_value(node: &SyntaxNode, options: &Options, context: &Context) -> Form
     }
   }
 
-  FormattedValue::new(rendered_value, comment)
+  Ok(FormattedValue::new(rendered_value, comment))
 }
 
 /// Format one inline table without transferring its trailing comment into the value text.
@@ -934,7 +982,7 @@ fn format_value(node: &SyntaxNode, options: &Options, context: &Context) -> Form
   clippy::single_call_fn,
   reason = "the named phase owns inline-table spacing, deterministic child ordering, and trailing-comment separation"
 )]
-fn format_inline_table(node: &SyntaxNode, options: &Options, context: &Context) -> FormattedValue {
+fn format_inline_table(node: &SyntaxNode, options: &Options, context: &Context) -> Result<FormattedValue, CursorError> {
   let mut formatted = String::new();
   let mut comment = None;
 
@@ -943,22 +991,23 @@ fn format_inline_table(node: &SyntaxNode, options: &Options, context: &Context) 
     inline_context.force_multiline = options.inline_table_expand;
   }
 
-  let child_count = node.children().count();
+  let children = node.children().collect::<Result<Vec<_>, CursorError>>()?;
+  let child_count = children.len();
 
-  if node.children().count() == 0 {
+  if child_count == 0 {
     formatted = "{}".into();
   }
 
   let mut sorted_children = options.reorder_inline_tables.then(|| {
-    node
-      .children()
+    children
+      .into_iter()
       .sorted_unstable_by(|x, y| x.to_string().cmp(&y.to_string()))
       .collect::<VecDeque<_>>()
   });
 
   let mut node_index: usize = 0;
-  for syntax_element in node.children_with_tokens() {
-    match syntax_element {
+  for step in node.children_with_tokens() {
+    match step? {
       NodeOrToken::Node(child_node) => {
         if node_index != 0 {
           formatted += ", ";
@@ -970,7 +1019,7 @@ fn format_inline_table(node: &SyntaxNode, options: &Options, context: &Context) 
           child_node
         };
 
-        let entry = format_entry(&child, options, &inline_context);
+        let entry = format_entry(&child, options, &inline_context)?;
         entry.append_to(&mut formatted, options);
 
         node_index = node_index.saturating_add(1);
@@ -1007,15 +1056,15 @@ fn format_inline_table(node: &SyntaxNode, options: &Options, context: &Context) 
     }
   }
 
-  FormattedValue::new(formatted, comment)
+  Ok(FormattedValue::new(formatted, comment))
 }
 /// Return whether the source-backed array currently spans multiple lines.
 #[allow(
   clippy::single_call_fn,
   reason = "the predicate names the source-shape input to array expansion and collapse policy"
 )]
-fn is_array_multiline(node: &SyntaxNode) -> bool {
-  node.descendants_with_tokens().any(|n| n.kind() == NEWLINE)
+fn is_array_multiline(node: &SyntaxNode) -> Result<bool, CursorError> {
+  process_results(node.descendants_with_tokens(), |mut elements| elements.any(|n| n.kind() == NEWLINE))
 }
 
 /// Return whether an array has no comments that would be displaced by collapsing it.
@@ -1023,8 +1072,10 @@ fn is_array_multiline(node: &SyntaxNode) -> bool {
   clippy::single_call_fn,
   reason = "the predicate makes comment preservation an explicit guard on automatic array collapse"
 )]
-fn can_collapse_array(node: &SyntaxNode) -> bool {
-  !node.descendants_with_tokens().any(|n| n.kind() == COMMENT)
+fn can_collapse_array(node: &SyntaxNode) -> Result<bool, CursorError> {
+  process_results(node.descendants_with_tokens(), |mut elements| {
+    !elements.any(|n| n.kind() == COMMENT)
+  })
 }
 
 /// Flush deferred array values using the active single-line or multiline layout.
@@ -1133,9 +1184,9 @@ impl<'format> ArrayFormatter<'format> {
     clippy::single_call_fn,
     reason = "the named constructor owns the collapse-versus-expand layout decision before any element is consumed"
   )]
-  fn new(node: &SyntaxNode, options: &'format Options, context: &'format Context) -> Self {
-    let source_multiline = is_array_multiline(node) || context.force_multiline;
-    let multiline = if can_collapse_array(node) && options.array_auto_collapse && !context.force_multiline {
+  fn new(node: &SyntaxNode, options: &'format Options, context: &'format Context) -> Result<Self, CursorError> {
+    let source_multiline = is_array_multiline(node)? || context.force_multiline;
+    let multiline = if can_collapse_array(node)? && options.array_auto_collapse && !context.force_multiline {
       false
     } else {
       source_multiline
@@ -1145,7 +1196,7 @@ impl<'format> ArrayFormatter<'format> {
       inner_context.indent_level = inner_context.indent_level.saturating_add(1);
     }
 
-    Self {
+    Ok(Self {
       options,
       context,
       inner_context,
@@ -1156,29 +1207,29 @@ impl<'format> ArrayFormatter<'format> {
       skip_newlines: 0,
       dangling_newline_count: 0,
       child_index: 0,
-      child_count: node.children().count(),
-    }
+      child_count: process_results(node.children(), |children| children.count())?,
+    })
   }
 
   /// Consume every syntax element and return the complete rendered value.
-  fn format(mut self, node: &SyntaxNode) -> FormattedValue {
-    for syntax_element in node.children_with_tokens() {
-      match syntax_element {
-        NodeOrToken::Node(child_node) if child_node.kind() == VALUE => self.value(&child_node),
+  fn format(mut self, node: &SyntaxNode) -> Result<FormattedValue, CursorError> {
+    for step in node.children_with_tokens() {
+      match step? {
+        NodeOrToken::Node(child_node) if child_node.kind() == VALUE => self.value(&child_node)?,
         NodeOrToken::Node(child_node) => self.structural_node(&child_node),
-        NodeOrToken::Token(token) => self.token(&token),
+        NodeOrToken::Token(token) => self.token(&token)?,
       }
     }
-    self.finish()
+    Ok(self.finish())
   }
 
   /// Defer one formatted array value and its eventual comma.
-  fn value(&mut self, child_node: &SyntaxNode) {
+  fn value(&mut self, child_node: &SyntaxNode) -> Result<(), CursorError> {
     if self.multiline && self.formatted.ends_with('[') {
       self.formatted += self.options.newline();
     }
 
-    let formatted_value = format_value(child_node, self.options, &self.inner_context);
+    let formatted_value = format_value(child_node, self.options, &self.inner_context)?;
     let mut rendered_value = String::new();
     formatted_value.append_to(&mut rendered_value);
     let has_comma = self.child_index.saturating_add(1) < self.child_count || (self.multiline && self.options.array_trailing_comma);
@@ -1186,6 +1237,7 @@ impl<'format> ArrayFormatter<'format> {
     self.values.push((rendered_value, formatted_value.trailing_comment()));
     self.skip_newlines = self.skip_newlines.saturating_add(1);
     self.child_index = self.child_index.saturating_add(1);
+    Ok(())
   }
 
   /// Preserve an unexpected structural child after committing deferred values.
@@ -1195,13 +1247,19 @@ impl<'format> ArrayFormatter<'format> {
   }
 
   /// Dispatch one array punctuation or trivia token.
-  fn token(&mut self, token: &SyntaxToken) {
+  fn token(&mut self, token: &SyntaxToken) -> Result<(), CursorError> {
     match token.kind() {
-      BRACKET_START => self.opening_bracket(),
-      BRACKET_END => self.closing_bracket(),
+      BRACKET_START => {
+        self.opening_bracket();
+        Ok(())
+      }
+      BRACKET_END => {
+        self.closing_bracket();
+        Ok(())
+      }
       NEWLINE => self.newline(token),
       COMMENT => self.comment(token),
-      _ => {}
+      _ => Ok(()),
     }
   }
 
@@ -1229,15 +1287,15 @@ impl<'format> ArrayFormatter<'format> {
   }
 
   /// Reconcile one source newline token with deferred values and blank-line policy.
-  fn newline(&mut self, token: &SyntaxToken) {
+  fn newline(&mut self, token: &SyntaxToken) -> Result<(), CursorError> {
     if !self.multiline {
-      return;
+      return Ok(());
     }
 
     let mut newline_count = token.text().newline_count();
-    if let Some(dangling_count) = dangling_newlines(token) {
+    if let Some(dangling_count) = dangling_newlines(token)? {
       self.dangling_newline_count = self.dangling_newline_count.saturating_add(dangling_count);
-      return;
+      return Ok(());
     }
     newline_count = newline_count.saturating_add(self.dangling_newline_count);
     self.dangling_newline_count = 0;
@@ -1249,19 +1307,21 @@ impl<'format> ArrayFormatter<'format> {
     self
       .formatted
       .extend(self.options.newlines(newline_count.saturating_sub(self.skip_newlines)));
+    Ok(())
   }
 
   /// Attach a same-line comment or render one standalone array comment.
-  fn comment(&mut self, token: &SyntaxToken) {
-    let newline_before = token
-      .siblings_with_tokens(rowan::Direction::Prev)
-      .skip(1)
-      .find(|sibling| sibling.kind() != WHITESPACE)
-      .is_some_and(|sibling| sibling.kind() == NEWLINE);
+  fn comment(&mut self, token: &SyntaxToken) -> Result<(), CursorError> {
+    let newline_before = process_results(token.siblings_with_tokens(rowan::Direction::Prev), |siblings| {
+      siblings
+        .skip(1)
+        .find(|sibling| sibling.kind() != WHITESPACE)
+        .is_some_and(|sibling| sibling.kind() == NEWLINE)
+    })?;
 
     if !newline_before && !self.values.is_empty() {
       attach_trailing_array_comment(&mut self.values, token.text());
-      return;
+      return Ok(());
     }
 
     let had_values = !self.values.is_empty();
@@ -1277,6 +1337,7 @@ impl<'format> ArrayFormatter<'format> {
       self.formatted.extend(self.inner_context.indent(self.options));
     }
     self.formatted += token.text();
+    Ok(())
   }
 
   /// Commit every deferred value using the selected array layout.
@@ -1300,14 +1361,14 @@ impl<'format> ArrayFormatter<'format> {
   clippy::single_call_fn,
   reason = "the named phase isolates table-header key rendering from document-level comment alignment"
 )]
-fn format_table_header(node: &SyntaxNode, options: &Options, context: &Context) -> FormattedValue {
+fn format_table_header(node: &SyntaxNode, options: &Options, context: &Context) -> Result<FormattedValue, CursorError> {
   let mut formatted = String::new();
   let mut comment = None;
 
-  for syntax_element in node.children_with_tokens() {
-    match syntax_element {
+  for step in node.children_with_tokens() {
+    match step? {
       NodeOrToken::Node(child_node) => {
-        format_key(&child_node, &mut formatted, options, context);
+        format_key(&child_node, &mut formatted, options, context)?;
       }
       NodeOrToken::Token(token) => match token.kind() {
         WHITESPACE | NEWLINE => {}
@@ -1319,7 +1380,7 @@ fn format_table_header(node: &SyntaxNode, options: &Options, context: &Context) 
     }
   }
 
-  FormattedValue::new(formatted, comment)
+  Ok(FormattedValue::new(formatted, comment))
 }
 
 /// Count logical line-feed characters in formatted source.
@@ -1420,13 +1481,16 @@ where
 /// So we check if the newlines are followed by whitespace,
 /// then newlines again, and return the count here,
 /// and we can add these values up.
-fn dangling_newlines(token: &SyntaxToken) -> Option<usize> {
+fn dangling_newlines(token: &SyntaxToken) -> Result<Option<usize>, CursorError> {
   let newline_count = token.text().newline_count();
 
-  token
-    .next_sibling_or_token()
-    .filter(|next| next.kind() == WHITESPACE)
-    .and_then(|next| next.next_sibling_or_token())
-    .filter(|next_next| next_next.kind() == NEWLINE)
-    .map(|_| newline_count)
+  let Some(next) = token.next_sibling_or_token()?.filter(|sibling| sibling.kind() == WHITESPACE) else {
+    return Ok(None);
+  };
+  let after_whitespace = next.next_sibling_or_token()?;
+  Ok(
+    after_whitespace
+      .filter(|sibling| sibling.kind() == NEWLINE)
+      .map(|_| newline_count),
+  )
 }

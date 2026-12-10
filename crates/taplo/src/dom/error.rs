@@ -4,6 +4,7 @@
 //! constructing the immutable DOM, whereas [`QueryError`] reports failures to interpret or follow a
 //! caller-supplied path.
 
+use rowan::CursorError;
 use thiserror::Error;
 
 use super::node::Key;
@@ -71,4 +72,7 @@ pub enum QueryError {
   /// Rowan could not construct the syntax tree for a textual key query.
   #[error("the key syntax tree could not be constructed: {0}")]
   Parse(#[from] ParseFailure),
+  /// Rowan could not step to an element of the key syntax tree.
+  #[error("the key syntax tree could not be navigated: {0}")]
+  Cursor(#[from] CursorError),
 }

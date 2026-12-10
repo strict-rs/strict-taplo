@@ -13,6 +13,7 @@ use taplo::dom::Keys;
 use taplo::dom::Node;
 use taplo::dom::rewrite::PendingPatchKind;
 use taplo::dom::rewrite::Rewrite;
+use taplo::rowan::CursorError;
 use taplo::syntax::SyntaxKind;
 use taplo::syntax::SyntaxNode;
 use taplo::syntax::SyntaxToken;
@@ -116,8 +117,8 @@ fn rename_target(document: &DocumentState, cursor_position: Position) -> Result<
     .mapper
     .offset(cursor_position)
     .map_err(|error| super::uri::mapping_rpc_error(&error))?;
-  let query = Query::at(&document.dom, offset);
-  if header_is_incomplete(&query) {
+  let query = Query::at(&document.dom, offset).map_err(super::uri::syntax_rpc_error)?;
+  if header_is_incomplete(&query).map_err(super::uri::syntax_rpc_error)? {
     return Ok(None);
   }
   let Some(position_info) = query.first_matching(|position| position.syntax.kind() == SyntaxKind::IDENT) else {
@@ -126,7 +127,7 @@ fn rename_target(document: &DocumentState, cursor_position: Position) -> Result<
   Ok(Some(RenameTarget {
     syntax:     position_info.syntax.clone(),
     dom_node:   position_info.dom_node.clone(),
-    header_key: query.header_key(),
+    header_key: query.header_key().map_err(super::uri::syntax_rpc_error)?,
   }))
 }
 
@@ -155,7 +156,7 @@ fn rename_document(
   };
   let mut target_keys = position_node.0.clone();
   if target.header_key.is_some() {
-    let Some(index) = Query::header_identifier_index(&target.syntax) else {
+    let Some(index) = Query::header_identifier_index(&target.syntax).map_err(super::uri::syntax_rpc_error)? else {
       return Ok(None);
     };
     target_keys = lookup_keys(
@@ -200,8 +201,8 @@ fn rename_document(
   reason = "the name states the tolerant-parse rule that a header key outside a complete `[table]` or `[[array]]` header is not a rename \
             target, which the three-predicate expression alone does not convey"
 )]
-fn header_is_incomplete(query: &Query) -> bool {
-  query.header_key().is_some() && !query.in_table_header() && !query.in_table_array_header()
+fn header_is_incomplete(query: &Query) -> Result<bool, CursorError> {
+  Ok(query.header_key()?.is_some() && !query.in_table_header()? && !query.in_table_array_header()?)
 }
 
 #[cfg(test)]

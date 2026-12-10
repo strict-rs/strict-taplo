@@ -8,7 +8,6 @@ keywords     = ["toml", "configuration", "schema", "formatter", "language-server
 readme       = "../../README.md"
 authors      = { workspace = true }
 edition = { workspace = true }
-homepage     = { workspace = true }
 license      = { workspace = true }
 repository   = { workspace = true }
 
@@ -17,10 +16,10 @@ workspace = true
 
 [features]
 native-tls = ["reqwest/native-tls"]
-# reqwest 0.13 dropped the `rustls-tls` feature; `rustls-no-provider` builds against
-# rustls without bundling aws-lc-rs, so the concurrent transport installs the ring
-# crypto provider before constructing a native client.
-rustls-tls = ["reqwest/rustls-no-provider", "dep:rustls"]
+# reqwest 0.13 replaced its `rustls-tls` feature with `rustls`, which builds against
+# rustls with the aws-lc-rs crypto provider. reqwest supplies that provider when the
+# process has not installed one.
+rustls-tls = ["reqwest/rustls"]
 schema     = []
 reqwest    = ["dep:reqwest"]
 
@@ -52,8 +51,7 @@ tracing-subscriber = { workspace = true, features = ["env-filter"] }
 url                = { workspace = true, features = ["serde"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-rustls = { workspace = true, optional = true }
-tokio  = { workspace = true, features = ["fs", "io-std", "io-util", "parking_lot", "rt", "sync", "time"] }
+tokio = { workspace = true, features = ["fs", "io-std", "io-util", "parking_lot", "rt", "sync", "time"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 tokio = { workspace = true, features = ["io-util", "parking_lot", "sync"] }

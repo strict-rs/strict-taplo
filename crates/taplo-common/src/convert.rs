@@ -4,6 +4,7 @@ use taplo::dom::RenderError;
 use taplo::parser::Diagnostic as ParseDiagnostic;
 use taplo::parser::ParseFailure;
 use taplo::parser::parse;
+use taplo::rowan::CursorError;
 use thiserror::Error;
 
 /// A document-conversion failure.
@@ -15,6 +16,9 @@ pub enum ConvertError {
   /// TOML syntax-tree construction failed.
   #[error("TOML parsing failed")]
   Parse(#[from] ParseFailure),
+  /// Rowan could not step to a syntax element while the TOML DOM was constructed.
+  #[error("TOML syntax-tree navigation failed")]
+  Cursor(#[from] CursorError),
   /// TOML parsing recovered one or more syntax diagnostics.
   #[error("the TOML input contains syntax diagnostics")]
   SyntaxDiagnostics {
@@ -56,6 +60,7 @@ pub fn json_to_toml(json: &str, inline: bool) -> Result<String, ConvertError> {
 /// # Errors
 ///
 /// Returns [`ConvertError::Parse`] when Rowan cannot construct the syntax tree,
+/// [`ConvertError::Cursor`] when Rowan cannot step through it,
 /// [`ConvertError::SyntaxDiagnostics`] or
 /// [`ConvertError::SemanticDiagnostics`] when the source is not valid TOML,
 /// or [`ConvertError::Json`] when the resulting DOM cannot be serialized.
@@ -98,7 +103,7 @@ fn validated_toml(toml: &str) -> Result<Node, ConvertError> {
       diagnostics: parsed.diagnostics().to_vec(),
     });
   }
-  let root = parsed.into_dom();
+  let root = parsed.into_dom()?;
   if let Err(diagnostics) = root.validate() {
     return Err(ConvertError::SemanticDiagnostics {
       diagnostics,

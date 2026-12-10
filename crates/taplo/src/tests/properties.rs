@@ -16,6 +16,7 @@ use crate::dom::rewrite::ValueFragment;
 use crate::formatter;
 use crate::formatter::Options;
 use crate::parser::parse;
+use crate::test_support::parse_with_dom;
 
 /// Require formatting to preserve valid generated documents and reach a fixed point.
 #[test]
@@ -38,7 +39,7 @@ fn parse_format_reparse_is_stable() -> Result<(), impl Debug> {
         });
       let initial = parse(&source);
       let fixture_formatted = formatter::format(&source, &Options::default()).map(|text| {
-        let reparsed = parse(&text);
+        let reparsed = parse_with_dom(&text, "the formatted document must parse and publish its DOM");
         let again = formatter::format(&text, &Options::default());
         (text, reparsed, again)
       });
@@ -51,7 +52,7 @@ fn parse_format_reparse_is_stable() -> Result<(), impl Debug> {
               formatted
                 .1
                 .as_ref()
-                .is_ok_and(|parsed| parsed.diagnostics().is_empty() && parsed.clone().into_dom().validate().is_ok())
+                .is_ok_and(|reparsed| reparsed.0.diagnostics().is_empty() && reparsed.1.validate().is_ok())
                 && formatted.2.as_ref().is_ok_and(|again| again == &formatted.0)
             })
         },
@@ -76,19 +77,18 @@ fn query_paths_round_trip_generated_nested_tables() -> Result<(), impl Debug> {
         .collect::<Vec<_>>()
         .join(".");
       let source = format!("[{path}]\nleaf = {value}\n");
-      let fixture_parsed = parse(&source);
+      let fixture_parsed = parse_with_dom(&source, "the generated document must parse and publish its DOM");
       let full_path = Keys::from_str(&format!("{path}.leaf"));
       ensure_that(
         (segments, value, source, fixture_parsed, full_path),
         "generated paths must retain syntax, semantic validity, and their exact signed value",
         |observed| {
-          let Ok(ref parsed) = observed.3 else {
+          let Ok((ref parsed, ref root)) = observed.3 else {
             return false;
           };
           let Ok(ref keys) = observed.4 else {
             return false;
           };
-          let root = parsed.clone().into_dom();
           let Some(node) = root.path(keys) else {
             return false;
           };

@@ -60,6 +60,7 @@ allow-git = [
   "https://github.com/strict-rs/strict-rowan.git",
   "https://github.com/strict-rs/strict-thiserror.git",
   "https://github.com/strict-rs/strict-tracing.git",
+  "https://github.com/strict-rs/wasm-bindgen.git",
 ]
 
 [advisories]

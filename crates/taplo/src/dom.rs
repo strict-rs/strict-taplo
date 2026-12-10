@@ -46,13 +46,15 @@ mod to_toml;
 pub use error::Diagnostic;
 pub use error::QueryError;
 use itertools::Itertools as _;
+use itertools::process_results;
 pub use node::Node;
+use rowan::CursorError;
 use rowan::TextRange;
 pub use to_toml::RenderError;
 
 /// Convert one syntax element through the private mutable builder and publish
 /// its immutable DOM arena.
-pub(crate) fn node_from_syntax(syntax: SyntaxElement) -> Node {
+pub(crate) fn node_from_syntax(syntax: SyntaxElement) -> Result<Node, CursorError> {
   from_syntax::node_from_syntax(syntax)
 }
 
@@ -183,9 +185,12 @@ impl Keys {
   }
 
   /// Decode a path from one `KEY` syntax node.
-  #[must_use]
-  pub fn from_syntax(syntax: &SyntaxElement) -> Self {
-    Self::new(keys_from_syntax(syntax).map(Into::into))
+  ///
+  /// # Errors
+  ///
+  /// Returns [`CursorError`] when Rowan cannot step to a key segment.
+  pub fn from_syntax(syntax: &SyntaxElement) -> Result<Self, CursorError> {
+    Ok(Self::new(keys_from_syntax(syntax)?.map(Into::into)))
   }
 
   /// Return a new path with one segment appended.
@@ -205,7 +210,6 @@ impl Keys {
   }
 
   /// Iterate over path segments.
-  #[must_use]
   pub fn iter(&self) -> impl ExactSizeIterator<Item = &KeyOrIndex> + DoubleEndedIterator {
     self.keys.iter()
   }
@@ -289,11 +293,11 @@ impl FromStr for Keys {
   type Err = QueryError;
 
   fn from_str(source: &str) -> Result<Self, Self::Err> {
-    let parse = Parser::new(source).parse_key_only().map_err(QueryError::from)?;
+    let parse = Parser::new(source).and_then(Parser::parse_key_only)?;
     if let Some(diagnostic) = parse.diagnostics().first() {
       return Err(QueryError::InvalidKey(diagnostic.clone()));
     }
-    Ok(Self::from_syntax(&parse.into_syntax().into()))
+    Ok(Self::from_syntax(&parse.into_syntax()?.into())?)
   }
 }
 
@@ -594,29 +598,31 @@ impl CommentStore {
     clippy::single_call_fn,
     reason = "the named constructor owns document-wide comment discovery and header-boundary calculation"
   )]
-  pub(crate) fn from_syntax(syntax: &SyntaxElement) -> Self {
+  pub(crate) fn from_syntax(syntax: &SyntaxElement) -> Result<Self, CursorError> {
     let Some(root) = syntax.ancestors().last() else {
-      return Self::default();
+      return Ok(Self::default());
     };
-    let all: Arc<[Comment]> = root
-      .descendants_with_tokens()
-      .filter(|element| element.kind() == SyntaxKind::COMMENT)
-      .map(Comment::from_syntax_element)
-      .collect();
-    let header_len = root.descendants().nth(1).map_or(all.len(), |first_item| {
+    let all: Arc<[Comment]> = process_results(root.descendants_with_tokens(), |elements| {
+      elements
+        .filter(|element| element.kind() == SyntaxKind::COMMENT)
+        .map(Comment::from_syntax_element)
+        .collect()
+    })?;
+    let first_item = process_results(root.descendants(), |mut nodes| nodes.nth(1))?;
+    let header_len = first_item.map_or(all.len(), |first| {
       all
         .iter()
         .take_while(|comment| {
           comment
             .syntax()
-            .is_some_and(|comment_syntax| comment_syntax.text_range().end() <= first_item.text_range().start())
+            .is_some_and(|comment_syntax| comment_syntax.text_range().end() <= first.text_range().start())
         })
         .count()
     });
-    Self {
+    Ok(Self {
       all,
       header_len,
-    }
+    })
   }
 
   /// Borrow every decoded document comment.
@@ -794,7 +800,6 @@ mod tests {
 
   use rowan::TextRange;
   use rowan::TextSize;
-  use strict_test_support::ResultFailure;
   use strict_test_support::ensure_that;
 
   use super::Comment;
@@ -804,11 +809,11 @@ mod tests {
   use super::Keys;
   use super::Node;
   use super::RenderError;
-  use crate::parser::ParseFailure;
+  use crate::test_support::DomFixtureFailure;
   use crate::test_support::parse_dom;
 
   /// Parse the document shared by immutable collection-view contracts.
-  fn collection_document() -> Result<Node, ResultFailure<ParseFailure>> {
+  fn collection_document() -> Result<Node, DomFixtureFailure> {
     parse_dom(
       "first = 1\nsecond = 2\nvalues = [3, 4, 5]\n",
       "the immutable collection-view fixture must parse",

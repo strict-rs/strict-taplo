@@ -20,13 +20,15 @@ use bpaf::Parser as _;
 use bpaf::pure;
 use strict_standard::Workspace;
 use template_core::cli::context::CommandContext;
+use template_stask::ExtensionCommandRegistrationError;
 use template_stask::ExtensionCommandSet;
+use template_stask::RegistryError;
 
 pub use self::error::StaskError;
 
 /// Every repository-specific extension command.
 #[derive(Clone, Copy, Debug)]
-enum ProjectCommand {
+pub enum ProjectCommand {
   /// Run the pinned TOML 1.1 conformance suite.
   TomlConformance,
   /// Compile every supported WASM feature configuration.
@@ -35,6 +37,18 @@ enum ProjectCommand {
   JavaScriptBuild,
   /// Check this repository with its own formatter.
   TaploSelfFormat,
+}
+
+/// Failure to register this repository's extension commands.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum RegistrationError {
+  /// One nested command has invalid metadata.
+  #[error(transparent)]
+  Command(#[from] Box<ExtensionCommandRegistrationError<(), ProjectCommand>>),
+  /// The `x` router rejected the complete command set.
+  #[error(transparent)]
+  Registry(#[from] Box<RegistryError<ProjectCommand, (), StaskError>>),
 }
 
 /// Dispatch one parsed repository command through the shared command context.
@@ -55,43 +69,48 @@ fn execute(command: ProjectCommand, context: &CommandContext<impl Workspace>) ->
 ///
 /// # Errors
 ///
-/// Returns a typed registration error if any command metadata is invalid or
-/// any nested command name is duplicated.
+/// Returns [`RegistrationError::Command`] if any command metadata is invalid, or
+/// [`RegistrationError::Registry`] if a nested command name is reserved or duplicated.
 #[allow(
   clippy::single_call_fn,
   reason = "the public constructor is the crate facade and contract-test seam for extension composition"
 )]
-pub fn commands() -> template_stask::Result<ExtensionCommandSet<(), StaskError>> {
+pub fn commands() -> Result<ExtensionCommandSet<(), StaskError>, RegistrationError> {
   let toml_conformance = template_stask::extension_command(
     "toml-conformance",
     "Run the pinned TOML 1.1 conformance suite without skips",
     pure(()).to_options(),
     |()| ProjectCommand::TomlConformance,
-  )?;
+  )
+  .map_err(Box::new)?;
   let wasm_matrix = template_stask::extension_command(
     "wasm-matrix",
     "Compile the no-default, CLI, LSP, and combined WASM feature sets",
     pure(()).to_options(),
     |()| ProjectCommand::WasmMatrix,
-  )?;
+  )
+  .map_err(Box::new)?;
   let javascript_build = template_stask::extension_command(
     "js-build",
     "Install and build every JavaScript workspace from the committed lockfile",
     pure(()).to_options(),
     |()| ProjectCommand::JavaScriptBuild,
-  )?;
+  )
+  .map_err(Box::new)?;
   let taplo_self_format = template_stask::extension_command(
     "taplo-self-format",
     "Check repository TOML with the worktree Taplo formatter",
     pure(()).to_options(),
     |()| ProjectCommand::TaploSelfFormat,
-  )?;
+  )
+  .map_err(Box::new)?;
 
   template_stask::registry(
     "strict-taplo extensions",
     vec![toml_conformance, wasm_matrix, javascript_build, taplo_self_format],
     execute,
   )
+  .map_err(Into::into)
 }
 
 #[cfg(test)]

@@ -21,8 +21,8 @@ use crate::formatter::Options;
 #[cfg(feature = "serde")]
 use crate::parser::Parse;
 #[cfg(feature = "serde")]
-use crate::parser::ParseFailure;
-use crate::parser::parse;
+use crate::test_support::DomFixtureFailure;
+use crate::test_support::parse_with_dom;
 
 /// Return sorted native directory outcomes for every TOML fixture.
 fn fixture_paths(directory: &str) -> Result<Vec<Result<PathBuf, IoError>>, IoError> {
@@ -54,8 +54,7 @@ fn read_fixture(path: &Path) -> Result<String, IoError> {
 fn ensure_corpus(directory: &str, expect_clean: bool, failure_context: &'static str) -> Result<impl Debug, impl Debug> {
   let observe = |path: PathBuf| {
     let document = read_fixture(&path).map(|source| {
-      let parsed = parse(&source).map(|parsed| {
-        let dom = parsed.clone().into_dom();
+      let parsed = parse_with_dom(&source, "the corpus fixture must parse and publish its DOM").map(|(parsed, dom)| {
         let validation = dom.validate();
         (parsed, dom, validation)
       });
@@ -112,9 +111,8 @@ type SemanticDocument = (
 
 /// Observe each independent document-validity channel without consuming earlier evidence.
 #[cfg(feature = "serde")]
-fn semantic_document(source: &str) -> Result<SemanticDocument, ParseFailure> {
-  parse(source).map(|parsed| {
-    let dom = parsed.clone().into_dom();
+fn semantic_document(source: &str) -> Result<SemanticDocument, DomFixtureFailure> {
+  parse_with_dom(source, "the semantic fixture must parse and publish its DOM").map(|(parsed, dom)| {
     let validation = dom.validate();
     let semantics = serde_json::to_value(&dom);
     (parsed, dom, validation, semantics)

@@ -10,6 +10,9 @@ use std::cmp::Reverse;
 use std::ops::Range;
 use std::sync::Arc;
 
+use itertools::Itertools as _;
+use itertools::process_results;
+use rowan::CursorError;
 use rowan::TextRange;
 use rowan::TextSize;
 use thiserror::Error;
@@ -68,28 +71,28 @@ impl ExactPath {
       });
     }
 
-    let syntax = parsed.into_syntax();
-    let mut entries = syntax.children().filter(|child| child.kind() == SyntaxKind::ENTRY);
-    let Some(entry) = entries.next() else {
+    let syntax = parsed.into_syntax()?;
+    let mut entries = syntax.children().by_kind(|kind| kind == SyntaxKind::ENTRY);
+    let Some(entry) = entries.next().transpose()? else {
       return Err(RewriteError::InvalidPath {
         path:   path.into(),
         reason: "the path does not contain a key".into(),
       });
     };
-    if entries.next().is_some() {
+    if entries.next().transpose()?.is_some() {
       return Err(RewriteError::InvalidPath {
         path:   path.into(),
         reason: "the path contains more than one TOML entry".into(),
       });
     }
 
-    let Some(key) = entry.children().find(|child| child.kind() == SyntaxKind::KEY) else {
+    let Some(key) = entry.first_child_by_kind(&|kind| kind == SyntaxKind::KEY)? else {
       return Err(RewriteError::InvalidPath {
         path:   path.into(),
         reason: "the path does not contain a key".into(),
       });
     };
-    let segments = keys_from_syntax(&key.into())
+    let segments = keys_from_syntax(&key.into())?
       .map(|segment| Arc::<str>::from(segment.value()))
       .collect::<Vec<_>>();
     if segments.is_empty() {
@@ -735,7 +738,7 @@ impl Rewrite {
         diagnostics: parsed.diagnostics().to_vec(),
       });
     }
-    let root = parsed.into_dom();
+    let root = parsed.into_dom()?;
     if let Err(errors) = root.validate() {
       let diagnostics = errors.into_iter().map(SemanticDiagnostic::from_dom).collect::<Vec<_>>();
       return Err(RewriteError::SemanticDiagnostics {
@@ -1059,8 +1062,8 @@ impl Rewrite {
   pub fn array_elements(&self, path: &ExactPath) -> Result<Vec<ArrayElementFragment>, RewriteError> {
     let syntax = self.inline_array_syntax(path)?;
     let mut fragments = Vec::new();
-    for value_node in syntax.children().filter(|child| child.kind() == SyntaxKind::VALUE) {
-      fragments.push(self.array_element_fragment(&syntax, &value_node)?);
+    for step in syntax.children().by_kind(|kind| kind == SyntaxKind::VALUE) {
+      fragments.push(self.array_element_fragment(&syntax, &step?)?);
     }
     Ok(fragments)
   }
@@ -1347,42 +1350,37 @@ impl Rewrite {
 
   /// Return all direct root entries in source order.
   fn top_level_entries(&self) -> Result<Vec<SyntaxNode>, RewriteError> {
-    Ok(
-      self
-        .root_syntax()?
-        .children()
-        .filter(|child| child.kind() == SyntaxKind::ENTRY)
-        .collect(),
-    )
+    Ok(process_results(self.root_syntax()?.children(), |children| {
+      children.filter(|child| child.kind() == SyntaxKind::ENTRY).collect()
+    })?)
   }
 
   /// Return root entries that precede the first table header.
   fn top_level_entries_before_first_header(&self) -> Result<Vec<SyntaxNode>, RewriteError> {
-    Ok(
-      self
-        .root_syntax()?
-        .children()
+    Ok(process_results(self.root_syntax()?.children(), |children| {
+      children
         .take_while(|child| !matches!(child.kind(), SyntaxKind::TABLE_HEADER | SyntaxKind::TABLE_ARRAY_HEADER))
         .filter(|child| child.kind() == SyntaxKind::ENTRY)
-        .collect(),
-    )
+        .collect()
+    })?)
   }
 
   /// Build complete table-block records from direct root headers.
   fn header_records(&self) -> Result<Vec<HeaderRecord>, RewriteError> {
     let root = self.root_syntax()?;
-    let entry_ranges = root
-      .children()
-      .filter(|child| child.kind() == SyntaxKind::ENTRY)
+    let entry_ranges = self
+      .top_level_entries()?
+      .iter()
       .map(|entry| text_range(entry.text_range()))
       .collect::<Result<Vec<_>, RewriteError>>()?;
     let headers = root
       .children()
-      .filter(|child| matches!(child.kind(), SyntaxKind::TABLE_HEADER | SyntaxKind::TABLE_ARRAY_HEADER))
-      .map(|header| {
+      .by_kind(|child_kind| matches!(child_kind, SyntaxKind::TABLE_HEADER | SyntaxKind::TABLE_ARRAY_HEADER))
+      .map(|step| {
+        let header = step?;
         let path = path_from_header(&header)?;
         let core = text_range(header.text_range())?;
-        let Some(key_syntax) = header.children().find(|child| child.kind() == SyntaxKind::KEY) else {
+        let Some(key_syntax) = header.first_child_by_kind(&|child_kind| child_kind == SyntaxKind::KEY)? else {
           return Err(RewriteError::InvalidFragment {
             kind:   FragmentKind::TableBlock,
             reason: "the table header has no key syntax".into(),
@@ -1472,12 +1470,11 @@ impl Rewrite {
         });
       };
       let entry_ends = self
-        .root_syntax()?
-        .children()
-        .filter(|child| child.kind() == SyntaxKind::ENTRY)
-        .filter_map(|child| text_range(child.text_range()).ok())
-        .filter(|range| range.start >= header.core.end && range.end <= header.block.end)
-        .map(|range| self.attached_end(range.end))
+        .top_level_entries()?
+        .iter()
+        .map(|existing| text_range(existing.text_range()))
+        .filter_ok(|range| range.start >= header.core.end && range.end <= header.block.end)
+        .map(|range| self.attached_end(range?.end))
         .collect::<Result<Vec<_>, RewriteError>>()?;
       match entry_ends.last() {
         Some(end) => *end,
@@ -1614,15 +1611,16 @@ impl Rewrite {
     if !parsed.diagnostics().is_empty() {
       return Ok(false);
     }
-    let syntax = parsed.into_syntax();
-    let header_count = syntax
-      .children()
-      .filter(|child| matches!(child.kind(), SyntaxKind::TABLE_HEADER | SyntaxKind::TABLE_ARRAY_HEADER))
-      .count();
-    let has_entry = syntax.children().any(|child| child.kind() == SyntaxKind::ENTRY);
-    let has_comment = syntax
-      .descendants_with_tokens()
-      .any(|element| element.kind() == SyntaxKind::COMMENT);
+    let syntax = parsed.into_syntax()?;
+    let header_count = process_results(syntax.children(), |children| {
+      children
+        .filter(|child| matches!(child.kind(), SyntaxKind::TABLE_HEADER | SyntaxKind::TABLE_ARRAY_HEADER))
+        .count()
+    })?;
+    let has_entry = syntax.first_child_by_kind(&|kind| kind == SyntaxKind::ENTRY)?.is_some();
+    let has_comment = process_results(syntax.descendants_with_tokens(), |mut elements| {
+      elements.any(|element| element.kind() == SyntaxKind::COMMENT)
+    })?;
     Ok(header_count == 1 && !has_entry && !has_comment)
   }
 
@@ -1696,21 +1694,23 @@ impl Rewrite {
 
   /// Collect comments that are not attached to any array element.
   fn detached_array_comments(&self, array: &SyntaxNode) -> Result<Vec<DetachedArrayComment>, RewriteError> {
-    let element_ranges = array
-      .children()
-      .filter(|child| child.kind() == SyntaxKind::VALUE)
-      .map(|element| {
-        self
-          .array_element_ranges(array, &element)
-          .map(|(_node, ranges)| ranges.attached)
-      })
-      .collect::<Result<Vec<_>, RewriteError>>()?;
+    let element_ranges = process_results(array.children(), |children| {
+      children
+        .filter(|child| child.kind() == SyntaxKind::VALUE)
+        .map(|element| {
+          self
+            .array_element_ranges(array, &element)
+            .map(|(_node, ranges)| ranges.attached)
+        })
+        .collect::<Result<Vec<_>, RewriteError>>()
+    })??;
 
     let mut detached = Vec::new();
-    for comment in array
-      .descendants_with_tokens()
-      .filter(|element| element.kind() == SyntaxKind::COMMENT)
-    {
+    for step in array.descendants_with_tokens() {
+      let comment = step?;
+      if comment.kind() != SyntaxKind::COMMENT {
+        continue;
+      }
       let range = text_range(comment.text_range())?;
       let attached = element_ranges
         .iter()
@@ -1730,7 +1730,7 @@ impl Rewrite {
   /// Calculate one array value's DOM node, exact source core, line end, and comment attachment
   /// range.
   fn array_element_ranges(&self, array: &SyntaxNode, element: &SyntaxNode) -> Result<(Node, ArrayElementRanges), RewriteError> {
-    let node = super::node_from_syntax(element.clone().into());
+    let node = super::node_from_syntax(element.clone().into())?;
     let Some(value_syntax) = node.syntax() else {
       return Err(RewriteError::InvalidFragment {
         kind:   FragmentKind::ArrayElement,
@@ -1739,14 +1739,13 @@ impl Rewrite {
     };
     let core = text_range(value_syntax.text_range())?;
     let interior = delimited_interior(array, SyntaxKind::BRACKET_START, SyntaxKind::BRACKET_END)?;
-    let preceding_comma_end = array
-      .children_with_tokens()
-      .filter(|syntax| syntax.kind() == SyntaxKind::COMMA)
-      .filter_map(|comma| text_range(comma.text_range()).ok())
-      .filter(|comma| comma.end <= core.start)
-      .map(|comma| comma.end)
-      .last()
-      .unwrap_or(interior.start);
+    let mut preceding_comma_end = interior.start;
+    for step in array.children_with_tokens().by_kind(|kind| kind == SyntaxKind::COMMA) {
+      let comma = text_range(step?.text_range())?;
+      if comma.end <= core.start {
+        preceding_comma_end = comma.end;
+      }
+    }
     let start = self.attached_start(core.start)?.max(preceding_comma_end);
     let line_end = self.line_end(core.end)?.min(interior.end);
     let trailing = self.slice(core.end..line_end)?;
@@ -2145,6 +2144,9 @@ pub enum RewriteError {
   /// Rowan could not construct the lossless syntax tree.
   #[error(transparent)]
   Parse(#[from] parser::ParseFailure),
+  /// Rowan could not step to an element of the lossless syntax tree.
+  #[error("failed to navigate the syntax tree: {0}")]
+  Cursor(#[from] CursorError),
   /// A DOM lookup or glob query failed.
   #[error(transparent)]
   Query(#[from] QueryError),
@@ -2337,7 +2339,7 @@ fn path_from_header(header: &SyntaxNode) -> Result<ExactPath, RewriteError> {
 
 /// Extract a literal path from the key syntax owned by one typed fragment.
 fn path_from_key_owner(owner: &SyntaxNode, kind: FragmentKind) -> Result<ExactPath, RewriteError> {
-  let Some(key) = owner.children().find(|child| child.kind() == SyntaxKind::KEY) else {
+  let Some(key) = owner.first_child_by_kind(&|child_kind| child_kind == SyntaxKind::KEY)? else {
     let reason = match kind {
       FragmentKind::Entry => "the entry has no key syntax",
       FragmentKind::TableBlock => "the table header has no key syntax",
@@ -2349,21 +2351,20 @@ fn path_from_key_owner(owner: &SyntaxNode, kind: FragmentKind) -> Result<ExactPa
     });
   };
   Ok(ExactPath::from_segments(
-    keys_from_syntax(&key.into()).map(|segment| Arc::<str>::from(segment.value())),
+    keys_from_syntax(&key.into())?.map(|segment| Arc::<str>::from(segment.value())),
   ))
 }
 
 /// Return the source interior between one pair of delimiters.
 fn delimited_interior(syntax: &SyntaxNode, open_kind: SyntaxKind, close_kind: SyntaxKind) -> Result<Range<usize>, RewriteError> {
-  let Some(open) = syntax.children_with_tokens().find(|element| element.kind() == open_kind) else {
+  let Some(open) = syntax.first_child_or_token_by_kind(&|kind| kind == open_kind)? else {
     return Err(RewriteError::InvalidSourceRange {
       start: 0, end: 0
     });
   };
-  let Some(close) = syntax
-    .children_with_tokens()
-    .filter(|element| element.kind() == close_kind)
-    .last()
+  let Some(close) = process_results(syntax.children_with_tokens(), |elements| {
+    elements.filter(|element| element.kind() == close_kind).last()
+  })?
   else {
     return Err(RewriteError::InvalidSourceRange {
       start: 0, end: 0
@@ -2552,7 +2553,7 @@ mod tests {
   use crate::dom::Key;
   use crate::dom::Keys;
   use crate::dom::error::QueryError;
-  use crate::parser::parse;
+  use crate::test_support::parse_with_dom;
 
   /// A complete transaction, its native edit observations, and its render result.
   type RenderedTransaction<T> = Result<(Rewrite, T, Result<String, RewriteError>), RewriteError>;
@@ -2845,8 +2846,7 @@ mod tests {
       ),
     ]
     .map(|(source, kind, nonempty, related, message)| {
-      let observed = parse(source).map(|parsed| {
-        let root = parsed.clone().into_dom();
+      let observed = parse_with_dom(source, "the semantic projection fixture must parse and publish its DOM").map(|(parsed, root)| {
         let diagnostics = root.validate();
         let projected = diagnostics
           .as_ref()
@@ -3985,8 +3985,11 @@ mod tests {
   /// Require the rewrite constructor to own a document-root syntax node.
   #[test]
   fn non_root_nodes_are_rejected() -> Result<(), impl Debug> {
-    let observed = parse("value = 1\n[table]\nchild = 2\n").map(|parsed| {
-      let root = parsed.clone().into_dom();
+    let observed = parse_with_dom(
+      "value = 1\n[table]\nchild = 2\n",
+      "the non-root fixture must parse and publish its DOM",
+    )
+    .map(|(parsed, root)| {
       let value = root.get_key("value").map(Rewrite::new);
       let table = root.get_key("table").map(Rewrite::new);
       (parsed, root, value, table)

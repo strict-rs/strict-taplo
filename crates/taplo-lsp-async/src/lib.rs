@@ -1457,7 +1457,7 @@ mod tests {
   }
 
   /// Test-only initialize request retaining the standard lifecycle method.
-  enum InitializeRequest {}
+  struct InitializeRequest;
 
   impl Request for InitializeRequest {
     type Params = ();
@@ -1466,7 +1466,7 @@ mod tests {
   }
 
   /// Mutation notification used to prove request-barrier visibility.
-  enum SetValue {}
+  struct SetValue;
 
   impl Notification for SetValue {
     type Params = SetValueParams;
@@ -1482,7 +1482,7 @@ mod tests {
   }
 
   /// Request used to read the state changed by [`SetValue`].
-  enum GetValue {}
+  struct GetValue;
 
   impl Request for GetValue {
     type Params = ();
@@ -1491,7 +1491,7 @@ mod tests {
   }
 
   /// Request whose handlers block until the overlap test releases them.
-  enum OverlapRequest {}
+  struct OverlapRequest;
 
   impl Request for OverlapRequest {
     type Params = ();
@@ -1500,7 +1500,7 @@ mod tests {
   }
 
   /// Request that remains pending until the server cancels it.
-  enum PendingRequest {}
+  struct PendingRequest;
 
   impl Request for PendingRequest {
     type Params = ();
@@ -1509,7 +1509,7 @@ mod tests {
   }
 
   /// Outbound request used to exercise response delivery and cleanup.
-  enum OutboundRequest {}
+  struct OutboundRequest;
 
   impl Request for OutboundRequest {
     type Params = ();
@@ -1518,7 +1518,7 @@ mod tests {
   }
 
   /// Inbound request whose handler waits for one outbound response.
-  enum OutboundProbe {}
+  struct OutboundProbe;
 
   impl Request for OutboundProbe {
     type Params = ();
@@ -1527,7 +1527,7 @@ mod tests {
   }
 
   /// Request that exercises the complete public handler context.
-  enum ContextProbe {}
+  struct ContextProbe;
 
   impl Request for ContextProbe {
     type Params = ();
@@ -1536,7 +1536,7 @@ mod tests {
   }
 
   /// Notification emitted by [`ContextProbe`] through the public writer API.
-  enum ProbeNotification {}
+  struct ProbeNotification;
 
   impl Notification for ProbeNotification {
     type Params = ProbeNotificationParams;
@@ -1551,7 +1551,7 @@ mod tests {
   }
 
   /// Outbound request carrying a scalar response for typed routing tests.
-  enum OutboundValueRequest {}
+  struct OutboundValueRequest;
 
   impl Request for OutboundValueRequest {
     type Params = ();
@@ -1560,7 +1560,7 @@ mod tests {
   }
 
   /// Inbound request whose result mirrors one outbound scalar response.
-  enum OutboundValueProbe {}
+  struct OutboundValueProbe;
 
   impl Request for OutboundValueProbe {
     type Params = ();
@@ -1569,7 +1569,7 @@ mod tests {
   }
 
   /// Inbound request that issues and then explicitly cancels an outbound request.
-  enum OutboundCancelProbe {}
+  struct OutboundCancelProbe;
 
   impl Request for OutboundCancelProbe {
     type Params = ();

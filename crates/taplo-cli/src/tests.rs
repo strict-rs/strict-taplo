@@ -18,6 +18,7 @@ use taplo::parser::ParseFailure;
 use taplo::rowan::TextRange;
 #[cfg(feature = "lint")]
 use taplo::rowan::TextSize;
+use taplo::syntax::SyntaxElement;
 use thiserror::Error;
 
 use crate::CliError;
@@ -81,19 +82,24 @@ type Validation = (Vec<parser::Diagnostic>, dom::Node, Result<(), Vec<dom::Diagn
 #[derive(Debug)]
 struct DomDiagnostic {
   /// Syntax and semantic evidence owned by the fixture.
-  validation: Result<Validation, ParseFailure>,
+  validation: Result<Validation, CliError>,
   /// Selected native semantic diagnostic's host representation.
   mapped:     Option<Result<Diagnostic<()>, CliError>>,
+}
+
+/// Parse one fixture and expose its syntax root through the CLI's typed failure.
+fn syntax_root(source: &str) -> Result<SyntaxElement, CliError> {
+  Ok(parser::parse(source)?.into_syntax()?.into())
 }
 
 /// Select a semantic diagnostic only from a syntax-clean fixture while retaining the complete
 /// source evidence.
 fn select_dom_diagnostic(source: &str, selected: impl Fn(&dom::Diagnostic) -> bool) -> DomDiagnostic {
-  let validation = parser::parse(source).map(|parse| {
+  let validation = parser::parse(source).map_err(CliError::from).and_then(|parse| {
     let diagnostics = parse.diagnostics().to_vec();
-    let root = parse.into_dom();
+    let root = parse.into_dom()?;
     let result = root.validate();
-    (diagnostics, root, result)
+    Ok((diagnostics, root, result))
   });
   let mapped = validation
     .as_ref()
@@ -327,8 +333,8 @@ fn expected_array_of_tables_diagnostic_labels_offender_and_requirer() -> Result<
 
 #[test]
 fn unexpected_syntax_renders_instead_of_panicking() -> Result<(), impl Debug> {
-  let parsed = parser::parse("a = 1").map(|parse| dom::Diagnostic::UnexpectedSyntax {
-    syntax: parse.into_syntax().into(),
+  let parsed = syntax_root("a = 1").map(|syntax| dom::Diagnostic::UnexpectedSyntax {
+    syntax,
   });
   let mapped = parsed.as_ref().ok().map(dom_error_diagnostic);
   let rendered = mapped
@@ -355,8 +361,8 @@ fn unexpected_syntax_renders_instead_of_panicking() -> Result<(), impl Debug> {
 
 #[test]
 fn invalid_escape_sequence_diagnostic_labels_the_string() -> Result<(), impl Debug> {
-  let parsed = parser::parse("a = 1").map(|parse| dom::Diagnostic::InvalidEscapeSequence {
-    string: parse.into_syntax().into(),
+  let parsed = syntax_root("a = 1").map(|string| dom::Diagnostic::InvalidEscapeSequence {
+    string,
   });
   let mapped = parsed.as_ref().ok().map(dom_error_diagnostic);
   ensure_that(

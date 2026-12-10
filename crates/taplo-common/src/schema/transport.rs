@@ -22,10 +22,6 @@ use futures::FutureExt as _;
 #[cfg(all(feature = "reqwest", not(target_arch = "wasm32")))]
 use futures::future::BoxFuture;
 use futures::future::LocalBoxFuture;
-#[cfg(all(feature = "reqwest", feature = "rustls-tls", not(target_arch = "wasm32")))]
-use rustls::crypto::CryptoProvider;
-#[cfg(all(feature = "reqwest", feature = "rustls-tls", not(target_arch = "wasm32")))]
-use rustls::crypto::ring::default_provider;
 use serde_json::Value;
 use thiserror::Error;
 use time::OffsetDateTime;
@@ -120,10 +116,6 @@ pub enum TransportError {
     /// Configured certificate path.
     path: PathBuf,
   },
-  /// The selected Rustls crypto provider could not be installed.
-  #[cfg(all(feature = "reqwest", not(target_arch = "wasm32"), feature = "rustls-tls"))]
-  #[error("failed to install the Rustls crypto provider")]
-  CryptoProvider,
   /// Bytes loaded through a transport were not valid JSON.
   #[error("schema transport returned invalid JSON for `{url}`")]
   Json {
@@ -288,21 +280,15 @@ where
 ///
 /// # Errors
 ///
-/// Returns [`TransportError`] when required TLS initialization or client
-/// construction fails.
+/// Returns [`TransportError`] when client construction fails.
 #[cfg(feature = "reqwest")]
 pub fn local_http_client() -> Result<reqwest::Client, TransportError> {
   build_http_client(reqwest::Client::builder())
 }
 
-/// Complete one HTTP client builder through the shared typed TLS boundary.
+/// Build one HTTP client and map a construction failure to the typed transport error.
 #[cfg(feature = "reqwest")]
 fn build_http_client(builder: reqwest::ClientBuilder) -> Result<reqwest::Client, TransportError> {
-  #[cfg(feature = "rustls-tls")]
-  if CryptoProvider::get_default().is_none() && default_provider().install_default().is_err() && CryptoProvider::get_default().is_none() {
-    return Err(TransportError::CryptoProvider);
-  }
-
   builder.build().map_err(|source| TransportError::HttpClient {
     source: Box::new(source)
   })
@@ -316,11 +302,11 @@ fn build_http_client(builder: reqwest::ClientBuilder) -> Result<reqwest::Client,
 /// # Errors
 ///
 /// Returns [`TransportError`] when client construction, custom-certificate
-/// loading, certificate decoding, or required TLS initialization fails.
+/// loading, or certificate decoding fails.
 #[cfg(all(feature = "reqwest", not(target_arch = "wasm32")))]
 #[allow(
   clippy::single_call_fn,
-  reason = "the native HTTP factory owns TLS-provider setup, custom trust roots, and transport timeout policy"
+  reason = "the native HTTP factory owns custom trust roots and transport timeout policy"
 )]
 pub fn concurrent_http_client(environment: &impl Environment, timeout: Duration) -> Result<reqwest::Client, TransportError> {
   #[cfg(any(feature = "native-tls", feature = "rustls-tls"))]

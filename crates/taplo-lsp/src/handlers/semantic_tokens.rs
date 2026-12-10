@@ -8,6 +8,7 @@ use lsp_types::SemanticTokenType;
 use lsp_types::SemanticTokens;
 use lsp_types::SemanticTokensParams;
 use lsp_types::SemanticTokensResult;
+use taplo::rowan::CursorError;
 use taplo::syntax::SyntaxNode;
 use taplo::syntax::SyntaxToken;
 use taplo::syntax::kind::ARRAY;
@@ -28,6 +29,9 @@ enum SemanticTokenError {
   /// A source range cannot be represented in LSP coordinates.
   #[error(transparent)]
   Mapping(#[from] MappingError),
+  /// Rowan could not step to the syntax that classifies a key.
+  #[error(transparent)]
+  Cursor(#[from] CursorError),
   /// An identifier unexpectedly spans multiple lines.
   #[error("semantic token spans lines {start_line} through {end_line}")]
   Multiline {
@@ -168,13 +172,14 @@ impl TokenType {
 ///
 /// # Errors
 ///
-/// Returns an error when a source coordinate, token width, or legend index cannot be represented by
-/// the LSP semantic-token wire format.
+/// Returns an error when Rowan cannot step through the syntax tree, or when a source coordinate,
+/// token width, or legend index cannot be represented by the LSP semantic-token wire format.
 #[tracing::instrument(skip_all)]
 fn create_tokens(syntax: &SyntaxNode, mapper: &Mapper) -> Result<Vec<SemanticToken>, SemanticTokenError> {
   let mut builder = SemanticTokensBuilder::new(mapper);
 
-  for element in syntax.descendants_with_tokens() {
+  for step in syntax.descendants_with_tokens() {
+    let element = step?;
     let Some(token) = element.as_token() else {
       continue;
     };
@@ -182,27 +187,20 @@ fn create_tokens(syntax: &SyntaxNode, mapper: &Mapper) -> Result<Vec<SemanticTok
       continue;
     }
 
-    // Look for an inline-table value.
-    let is_table_key = token
-      .parent()
-      .and_then(|parent| parent.next_sibling())
-      .and_then(|sibling| sibling.first_child())
-      .is_some_and(|child| child.kind() == INLINE_TABLE);
-
-    if is_table_key {
-      builder.add_token(token, TokenType::TomlTableKey)?;
+    // The node after the key holds the value, whose first child node is its composite syntax.
+    let Some(key) = token.parent() else {
       continue;
-    }
-
-    // Look for an array value.
-    let is_array_key = token
-      .parent()
-      .and_then(|parent| parent.next_sibling())
-      .and_then(|sibling| sibling.first_child())
-      .is_some_and(|child| child.kind() == ARRAY);
-
-    if is_array_key {
-      builder.add_token(token, TokenType::TomlArrayKey)?;
+    };
+    let Some(value_syntax) = key.next_sibling()? else {
+      continue;
+    };
+    let Some(composite) = value_syntax.first_child()? else {
+      continue;
+    };
+    match composite.kind() {
+      INLINE_TABLE => builder.add_token(token, TokenType::TomlTableKey)?,
+      ARRAY => builder.add_token(token, TokenType::TomlArrayKey)?,
+      _ => {}
     }
   }
 
@@ -303,11 +301,10 @@ mod tests {
   fn fixture_tokens(source: &str) -> TokenObservation {
     let parsed = parser::parse(source);
     let mapper = Mapper::new_utf16(source);
-    let tokens = parsed
-      .as_ref()
-      .ok()
-      .zip(mapper.as_ref().ok())
-      .map(|(syntax, coordinates)| create_tokens(&syntax.clone().into_syntax(), coordinates));
+    let tokens = parsed.as_ref().ok().zip(mapper.as_ref().ok()).map(|(parse, coordinates)| {
+      let syntax = parse.clone().into_syntax()?;
+      create_tokens(&syntax, coordinates)
+    });
     TokenObservation {
       parsed,
       mapper,

@@ -49,7 +49,7 @@ pub(super) fn execute_get<E: LocalEnvironment>(taplo: &Taplo<E>, command: GetCom
       return Err(CliFailure::SyntaxErrors.into());
     }
 
-    let node = parse.into_dom();
+    let node = parse.into_dom()?;
 
     if let Err(errors) = node.validate() {
       print_semantic_errors(taplo, &SimpleFile::new(file_path, &source), errors.into_iter()).await?;
@@ -159,6 +159,11 @@ fn toml_output(node: &Node, pattern: Option<&str>, strip_newline: bool) -> Resul
 }
 
 /// Apply the query command's trailing-line policy to rendered text.
+#[allow(
+  clippy::single_call_fn,
+  reason = "This function trims a trailing newline when stripping is requested and appends one when it is missing. It applies to rendered \
+            TOML only."
+)]
 fn apply_trailing_line_policy(output: &mut String, strip_newline: bool) {
   if strip_newline {
     if output.ends_with('\n') {

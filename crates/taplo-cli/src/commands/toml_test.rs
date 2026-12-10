@@ -33,7 +33,7 @@ pub(super) fn execute_toml_test<E: LocalEnvironment>(taplo: &Taplo<E>) -> LocalC
       taplo.env.stderr().write_all(diagnostics.as_bytes()).await?;
       return Err(CliFailure::InvalidTomlTestInput.into());
     }
-    let dom = parse.into_dom();
+    let dom = parse.into_dom()?;
 
     if let Err(errors) = dom.validate() {
       let diagnostics = errors.into_iter().map(|error| error.to_string()).collect::<Vec<_>>().join("\n");
@@ -77,6 +77,10 @@ enum TomlTestType {
 
 impl TomlTestType {
   /// Classify one scalar node, returning `None` for containers and invalid nodes.
+  #[allow(
+    clippy::single_call_fn,
+    reason = "This function owns the mapping from scalar node kinds to TOML-test type labels. `TomlTestValue::new` is its caller."
+  )]
   fn of(node: &Node) -> Option<Self> {
     match *node {
       Node::Bool(_) => Some(Self::Bool),

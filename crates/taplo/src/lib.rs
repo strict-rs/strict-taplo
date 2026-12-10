@@ -36,10 +36,14 @@
 //! [table]
 //! string = 'some string'";
 //!
+//! // Building the DOM steps through the syntax tree, so `into_dom` reports a failed step as a
+//! // `rowan::CursorError`.
 //! let observed = parse(SOURCE).map(|parsed| {
-//!   let root = parsed.clone().into_dom();
-//!   let validation = root.validate();
-//!   (parsed, root, validation)
+//!   let dom = parsed.clone().into_dom().map(|root| {
+//!     let validation = root.validate();
+//!     (root, validation)
+//!   });
+//!   (parsed, dom)
 //! });
 //!
 //! // Check for syntax errors.
@@ -49,9 +53,9 @@
 //!   observed,
 //!   "the source must parse cleanly and report the duplicate key",
 //!   |result| {
-//!     result
-//!       .as_ref()
-//!       .is_ok_and(|value| value.0.diagnostics().is_empty() && value.2.is_err())
+//!     result.as_ref().is_ok_and(|value| {
+//!       value.0.diagnostics().is_empty() && value.1.as_ref().is_ok_and(|dom| dom.1.is_err())
+//!     })
 //!   },
 //! )
 //! .map(drop)

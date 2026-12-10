@@ -9,6 +9,7 @@ use std::str::FromStr as _;
 
 use lsp_types::Range;
 use lsp_types::Uri;
+use taplo::rowan::RangeError;
 use taplo::rowan::TextRange;
 use taplo_lsp_async::rpc::RpcError;
 use taplo_lsp_async::util::Mapper;
@@ -36,6 +37,12 @@ pub(super) fn to_lsp_range(mapper: &Mapper, range: TextRange) -> Result<Range, M
 /// Translate a checked coordinate failure at the JSON-RPC protocol boundary.
 pub(super) fn mapping_rpc_error(error: &MappingError) -> RpcError {
   RpcError::internal_error().with_details(error.to_string())
+}
+
+/// Translate a failed syntax-tree query or step at the JSON-RPC protocol boundary.
+pub(super) fn syntax_rpc_error(error: impl Into<RangeError>) -> RpcError {
+  let source: RangeError = error.into();
+  RpcError::internal_error().with_details(source.to_string())
 }
 
 #[cfg(test)]

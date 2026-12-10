@@ -20,6 +20,8 @@ use taplo::dom::Node;
 use taplo::dom::RenderError;
 use taplo::dom::node::IntegerValue;
 use taplo::dom::node::TableKind;
+use taplo::rowan::CursorError;
+use taplo::rowan::RangeError;
 use taplo::rowan::TextRange;
 use taplo_common::schema::ValueExt as _;
 use taplo_common::schema::ext::SchemaExtensionError;
@@ -27,6 +29,7 @@ use taplo_common::schema::ext::schema_ext_of;
 use taplo_lsp_async::Params;
 use taplo_lsp_async::rpc::RpcError;
 use taplo_lsp_async::util::Mapper;
+use taplo_lsp_async::util::MappingError;
 use thiserror::Error as ThisError;
 use url::Url;
 
@@ -36,9 +39,18 @@ use crate::world::DocumentSnapshot;
 use crate::world::SchemaExecution as _;
 use crate::world::WorldState;
 
-/// A failed completion projection from schema data.
+/// A failed cursor classification or completion projection from schema data.
 #[derive(Debug, ThisError)]
 enum CompletionError {
+  /// The syntax at the cursor could not be resolved.
+  #[error(transparent)]
+  Range(#[from] RangeError),
+  /// Rowan could not step to the syntax that classifies the cursor.
+  #[error(transparent)]
+  Cursor(#[from] CursorError),
+  /// A replacement range cannot be represented in LSP coordinates.
+  #[error(transparent)]
+  Mapping(#[from] MappingError),
   /// Taplo-specific schema metadata is malformed.
   #[error(transparent)]
   SchemaExtension(#[from] SchemaExtensionError),
@@ -57,7 +69,7 @@ enum CompletionError {
     source: serde_json::Error,
   },
   /// Decoding a schema completion value would change its meaning.
-  #[error("schema completion value loses data during TOML conversion")]
+  #[error("schema completion value `{original}` loses data during TOML conversion and becomes `{round_trip}`")]
   Lossy {
     /// Original JSON Schema value.
     original:   Box<Value>,
@@ -208,49 +220,46 @@ fn completion_instance(root: &Node) -> Value {
 
 impl CompletionTarget {
   /// Classify one cursor query into a complete semantic completion operation.
-  fn classify(query: &Query, root: &Node, mapper: &Mapper) -> Result<Option<Self>, RpcError> {
-    if query.in_table_header() {
+  fn classify(query: &Query, root: &Node, mapper: &Mapper) -> Result<Option<Self>, CompletionError> {
+    if query.in_table_header()? {
       return Ok(Some(Self::TableHeader {
-        prefix_length: query.header_keys().len(),
-        replacement:   project_nonempty_range(mapper, query.header_key().map(|key| key.text_range()))?,
+        prefix_length: query.header_keys()?.len(),
+        replacement:   project_nonempty_range(mapper, query.header_key()?.map(|key| key.text_range()))?,
         current_path:  query.dom_node().map_or_else(Keys::empty, |node_entry| node_entry.0.clone()),
       }));
     }
 
-    if query.in_table_array_header() {
+    if query.in_table_array_header()? {
       return Ok(Some(Self::ArrayTableHeader {
-        prefix_length: query.header_keys().len(),
-        replacement:   project_nonempty_range(mapper, query.header_key().map(|key| key.text_range()))?,
+        prefix_length: query.header_keys()?.len(),
+        replacement:   project_nonempty_range(mapper, query.header_key()?.map(|key| key.text_range()))?,
       }));
     }
 
-    if query.empty_line() {
-      let parent = query.parent_table_or_array_table(root);
+    if query.empty_line()? {
+      let parent = query.parent_table_or_array_table(root)?;
       return Ok(Some(Self::EmptyLine {
         lookup_path: lookup_keys(root.clone(), &parent.0),
       }));
     }
 
-    if query.in_entry_keys() {
-      let mut parent_path = query
-        .dom_node()
-        .map_or_else(|| query.parent_table_or_array_table(root).0, |node_entry| node_entry.0.clone());
-      let entry_keys = query.entry_keys();
-      parent_path = parent_path.skip_right(entry_keys.len());
+    if query.in_entry_keys()? {
+      let entry_keys = query.entry_keys()?;
+      let parent_path = entry_parent_path(query, root, &entry_keys)?;
       return Ok(Some(Self::EntryKey {
         lookup_path:   lookup_keys(root.clone(), &parent_path),
         prefix_length: entry_keys.len(),
-        replacement:   project_nonempty_range(mapper, query.entry_key().map(|key| key.text_range()))?,
-        has_equals:    query.entry_has_eq(),
+        replacement:   project_nonempty_range(mapper, query.entry_key()?.map(|key| key.text_range()))?,
+        has_equals:    query.entry_has_eq()?,
       }));
     }
 
-    if query.in_entry_value() {
+    if query.in_entry_value()? {
       let Some(node_entry) = query.dom_node() else {
         return Ok(None);
       };
       let path = &node_entry.0;
-      if query.in_inline_table() {
+      if query.in_inline_table()? {
         return Ok(Some(Self::InlineTableEntry {
           lookup_path: lookup_keys(root.clone(), path),
         }));
@@ -259,26 +268,23 @@ impl CompletionTarget {
       let lookup_path = if query.is_inline() {
         lookup_keys(root.clone(), path)
       } else {
-        let parent = query.parent_table_or_array_table(root);
-        lookup_keys(root.clone(), &parent.0.extend(query.entry_keys()))
+        let parent = query.parent_table_or_array_table(root)?;
+        lookup_keys(root.clone(), &parent.0.extend(query.entry_keys()?))
       };
-      let replacement = if query.in_array() {
+      let replacement = if query.in_array()? {
         None
       } else {
-        project_range(mapper, query.entry_value().map(|value_syntax| value_syntax.text_range()))?
+        project_range(mapper, query.entry_value()?.map(|value_syntax| value_syntax.text_range()))?
       };
       return Ok(Some(Self::EntryValue {
         lookup_path,
         replacement,
-        single_quote: query.is_single_quote_value(),
+        single_quote: query.is_single_quote_value()?,
       }));
     }
 
-    let mut parent_path = query
-      .dom_node()
-      .map_or_else(|| query.parent_table_or_array_table(root).0, |node_entry| node_entry.0.clone());
-    let entry_keys = query.entry_keys();
-    parent_path = parent_path.skip_right(entry_keys.len());
+    let entry_keys = query.entry_keys()?;
+    let parent_path = entry_parent_path(query, root, &entry_keys)?;
     Ok(Some(Self::StandaloneKey {
       lookup_path: lookup_keys(root.clone(), &parent_path),
       replacement: project_range(mapper, entry_keys.all_text_range())?,
@@ -286,16 +292,24 @@ impl CompletionTarget {
   }
 }
 
+/// Resolve the semantic path that owns the cursor's entry, without the entry's own key segments.
+fn entry_parent_path(query: &Query, root: &Node, entry_keys: &Keys) -> Result<Keys, CursorError> {
+  let cursor_path = match query.dom_node() {
+    Some(node_entry) => node_entry.0.clone(),
+    None => query.parent_table_or_array_table(root)?.0,
+  };
+  Ok(cursor_path.skip_right(entry_keys.len()))
+}
+
 /// Project one optional syntax range into checked LSP coordinates.
-fn project_range(mapper: &Mapper, range: Option<TextRange>) -> Result<Option<Range>, RpcError> {
+fn project_range(mapper: &Mapper, range: Option<TextRange>) -> Result<Option<Range>, MappingError> {
   range
     .map(|source_range| super::uri::to_lsp_range(mapper, source_range))
     .transpose()
-    .map_err(|error| super::uri::mapping_rpc_error(&error))
 }
 
 /// Project one optional nonempty syntax range into checked LSP coordinates.
-fn project_nonempty_range(mapper: &Mapper, range: Option<TextRange>) -> Result<Option<Range>, RpcError> {
+fn project_nonempty_range(mapper: &Mapper, range: Option<TextRange>) -> Result<Option<Range>, MappingError> {
   project_range(mapper, range.filter(|source_range| !source_range.is_empty()))
 }
 
@@ -349,7 +363,7 @@ macro_rules! define_completion_future_family {
           .mapper
           .offset(parameters.text_document_position.position)
           .map_err(|error| super::uri::mapping_rpc_error(&error))?;
-        let query = Query::at(&document.dom, offset);
+        let query = Query::at(&document.dom, offset).map_err(CompletionError::from)?;
         let Some(target) = CompletionTarget::classify(&query, &document.dom, &document.mapper)? else {
           return super::$current_snapshot_response(world, &document_uri, &snapshot, None).await;
         };
@@ -992,6 +1006,7 @@ mod tests {
   use strict_test_support::ensure_that;
   use taplo::dom::Keys;
   use taplo::dom::error::QueryError;
+  use taplo::rowan::RangeError;
   use taplo::rowan::TextSize;
   use taplo_common::schema::associations::SchemaAssociation;
   use taplo_common::schema::associations::priority;
@@ -1027,6 +1042,7 @@ mod tests {
   use super::standalone_key_completions;
   use super::table_header_completions;
   use crate::LocalFuture;
+  use crate::query::PositionInfo;
   use crate::query::Query;
   use crate::world::DocumentSnapshot;
   use crate::world::DocumentState;
@@ -1049,8 +1065,12 @@ mod tests {
   /// Source, position, expected label sequence, and whether labels compare in sorted order.
   type CompletionCase = (&'static str, u32, &'static str, bool);
 
-  /// Parsed document, cursor query, and the native completion classification.
-  type CursorClassification = (DocumentState, Query, Result<Option<CompletionTarget>, RpcError>);
+  /// Parsed document, native cursor query, and the native completion classification.
+  type CursorClassification = (
+    DocumentState,
+    Result<Query, RangeError>,
+    Result<Option<CompletionTarget>, CompletionError>,
+  );
 
   /// World, association, and snapshot owners used across completion revisions.
   #[derive(Debug)]
@@ -1071,7 +1091,10 @@ mod tests {
   fn classify(source: &str, offset: u32) -> Result<CursorClassification, Box<ResultFailure<WorldError>>> {
     parse_document(source, "the completion-target fixture must parse").map(|document| {
       let query = Query::at(&document.dom, TextSize::new(offset));
-      let classified = CompletionTarget::classify(&query, &document.dom, &document.mapper);
+      let classified = match query {
+        Ok(ref resolved) => CompletionTarget::classify(resolved, &document.dom, &document.mapper),
+        Err(range_error) => Err(range_error.into()),
+      };
       (document, query, classified)
     })
   }
@@ -1442,23 +1465,30 @@ mod tests {
   fn completion_target_rejects_value_context_without_a_semantic_node() -> Result<(), impl Debug> {
     let observed = parse_document("alpha = ", "the incomplete completion fixture must parse").map(|document| {
       let original = Query::at(&document.dom, TextSize::new(8));
-      let mut query = Query::at(&document.dom, TextSize::new(8));
-      if let Some(before) = query.before.as_mut() {
-        before.dom_node = None;
-      }
-      if let Some(after) = query.after.as_mut() {
-        after.dom_node = None;
-      }
-      let classified = CompletionTarget::classify(&query, &document.dom, &document.mapper);
-      (document, original, query, classified)
+      let detached = Query::at(&document.dom, TextSize::new(8)).map(|query| {
+        let detached_query = Query {
+          offset: query.offset,
+          before: query.before.map(|position| PositionInfo {
+            syntax:   position.syntax,
+            dom_node: None,
+          }),
+          after:  query.after.map(|position| PositionInfo {
+            syntax:   position.syntax,
+            dom_node: None,
+          }),
+        };
+        let classified = CompletionTarget::classify(&detached_query, &document.dom, &document.mapper);
+        (detached_query, classified)
+      });
+      (document, original, detached)
     });
     ensure_that(
       observed,
       "an incomplete value cursor must retain value context and reject classification without a semantic node",
       |result| {
-        result
-          .as_ref()
-          .is_ok_and(|fixture| fixture.1.in_entry_value() && matches!(fixture.3, Ok(None)))
+        result.as_ref().is_ok_and(|fixture| {
+          fixture.1.as_ref().is_ok_and(|query| query.in_entry_value() == Ok(true)) && matches!(fixture.2, Ok((_, Ok(None))))
+        })
       },
     )
     .map(drop)
@@ -1528,7 +1558,10 @@ mod tests {
       "completion failures must retain their stable typed message at the JSON-RPC boundary",
       |error| {
         (error.code, error.details.as_ref().and_then(Value::as_str))
-          == (-32603, Some("schema completion value loses data during TOML conversion"))
+          == (
+            -32603,
+            Some("schema completion value `1` loses data during TOML conversion and becomes `2`"),
+          )
       },
     )
     .map(drop)

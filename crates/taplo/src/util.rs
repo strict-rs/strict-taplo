@@ -4,6 +4,8 @@
 //! navigation and construction helpers, and range operations used by the parser, DOM, and
 //! formatter. It does not own parsing or semantic DOM policy.
 
+use itertools::process_results;
+use rowan::CursorError;
 use rowan::TextRange;
 use rowan::TextSize;
 
@@ -99,13 +101,21 @@ impl StrExt for &str {
 /// Utility extension methods for Syntax Nodes.
 pub trait SyntaxExt {
   /// Return a syntax node that contains the given offset.
-  fn find_node(&self, offset: TextSize, inclusive: bool) -> Option<SyntaxNode>;
+  ///
+  /// # Errors
+  ///
+  /// Returns [`CursorError`] when Rowan cannot step to a descendant.
+  fn find_node(&self, offset: TextSize, inclusive: bool) -> Result<Option<SyntaxNode>, CursorError>;
 
   /// Find the deepest node that contains the given offset.
-  fn find_node_deep(&self, offset: TextSize, inclusive: bool) -> Option<SyntaxNode> {
-    let mut node = self.find_node(offset, inclusive);
+  ///
+  /// # Errors
+  ///
+  /// Returns [`CursorError`] when Rowan cannot step to a descendant.
+  fn find_node_deep(&self, offset: TextSize, inclusive: bool) -> Result<Option<SyntaxNode>, CursorError> {
+    let mut node = self.find_node(offset, inclusive)?;
     while let Some(ref syntax_node) = node {
-      let new_node = syntax_node.find_node(offset, inclusive);
+      let new_node = syntax_node.find_node(offset, inclusive)?;
       if new_node.is_some() {
         node = new_node;
       } else {
@@ -113,28 +123,31 @@ pub trait SyntaxExt {
       }
     }
 
-    node
+    Ok(node)
   }
 
   /// Find a node or token by its kind.
-  fn find(&self, kind: SyntaxKind) -> Option<SyntaxElement>;
+  ///
+  /// # Errors
+  ///
+  /// Returns [`CursorError`] when Rowan cannot step to a descendant.
+  fn find(&self, kind: SyntaxKind) -> Result<Option<SyntaxElement>, CursorError>;
 }
 
 impl SyntaxExt for SyntaxNode {
-  fn find_node(&self, offset: TextSize, inclusive: bool) -> Option<SyntaxNode> {
-    for descendant in self.descendants().skip(1) {
-      let range = descendant.text_range();
-
-      if (inclusive && range.contains_inclusive(offset)) || range.contains(offset) {
-        return Some(descendant);
-      }
-    }
-
-    None
+  fn find_node(&self, offset: TextSize, inclusive: bool) -> Result<Option<SyntaxNode>, CursorError> {
+    process_results(self.descendants(), |descendants| {
+      descendants.skip(1).find(|descendant| {
+        let range = descendant.text_range();
+        (inclusive && range.contains_inclusive(offset)) || range.contains(offset)
+      })
+    })
   }
 
-  fn find(&self, kind: SyntaxKind) -> Option<SyntaxElement> {
-    self.descendants_with_tokens().find(|element| element.kind() == kind)
+  fn find(&self, kind: SyntaxKind) -> Result<Option<SyntaxElement>, CursorError> {
+    process_results(self.descendants_with_tokens(), |mut elements| {
+      elements.find(|element| element.kind() == kind)
+    })
   }
 }
 
@@ -255,20 +268,24 @@ mod tests {
           return false;
         };
 
-        let syntax = value.clone().into_syntax();
+        let Ok(syntax) = value.clone().into_syntax() else {
+          return false;
+        };
         let value_offset = TextSize::new(9);
-        syntax.find(SyntaxKind::ARRAY).is_some_and(|array| {
-          let array_end = array.text_range().end();
-          array.kind() == SyntaxKind::ARRAY
-            && array.to_string() == "[1]"
-            && syntax
-              .find_node_deep(value_offset, false)
-              .is_some_and(|deepest| deepest.text_range().contains(value_offset) && deepest.find_node(value_offset, false).is_none())
-            && syntax.find_node(array_end, false).is_none()
-            && syntax.find_node(array_end, true).is_some()
-            && syntax.find_node(syntax.text_range().end(), true).is_none()
-            && syntax.find_node(TextSize::new(99), true).is_none()
-        })
+        let Ok(Some(array)) = syntax.find(SyntaxKind::ARRAY) else {
+          return false;
+        };
+        let array_end = array.text_range().end();
+        array.kind() == SyntaxKind::ARRAY
+          && array.to_string() == "[1]"
+          && matches!(
+            syntax.find_node_deep(value_offset, false),
+            Ok(Some(ref deepest)) if deepest.text_range().contains(value_offset) && deepest.find_node(value_offset, false) == Ok(None)
+          )
+          && syntax.find_node(array_end, false) == Ok(None)
+          && matches!(syntax.find_node(array_end, true), Ok(Some(_)))
+          && syntax.find_node(syntax.text_range().end(), true) == Ok(None)
+          && syntax.find_node(TextSize::new(99), true) == Ok(None)
       },
     )
     .map(drop)

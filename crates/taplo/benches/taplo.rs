@@ -27,7 +27,11 @@ fn parsing(criterion: &mut Criterion) -> &mut Criterion {
       bencher.iter(|| parse(black_box(source)).map(Parse::into_dom));
     })
     .bench_function("parse taplo dom and validate", |bencher| {
-      bencher.iter(|| parse(black_box(source)).map(Parse::into_dom).map(|root| root.validate()));
+      bencher.iter(|| {
+        parse(black_box(source))
+          .map(Parse::into_dom)
+          .map(|dom| dom.map(|root| root.validate()))
+      });
     })
     .bench_function("parse toml-rs", |bencher| {
       bencher.iter(|| toml::from_str::<toml::Value>(black_box(source)));
@@ -46,9 +50,11 @@ fn formatting(criterion: &mut Criterion) -> &mut Criterion {
   criterion
     .bench_function("format syntax", |bencher| {
       bencher.iter(|| {
-        syntax
-          .as_ref()
-          .map(|node| format_syntax(&black_box(node.clone()), &Options::default()))
+        syntax.as_ref().map(|rooted| {
+          rooted
+            .as_ref()
+            .map(|node| format_syntax(&black_box(node.clone()), &Options::default()))
+        })
       });
     })
     .bench_function("parse and format", |bencher| {

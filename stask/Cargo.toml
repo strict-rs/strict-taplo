@@ -9,6 +9,7 @@ publish      .workspace = true
 readme       .workspace = true
 description  = "Repository-specific `x` extension runner for the installed `template` workflow."
 default-run  = "stask"
+rust-version = { workspace = true }
 
 [lib]
 name = "stask"
@@ -22,9 +23,9 @@ path = "src/main.rs"
 workspace = true
 
 [dependencies]
-strict-standard.workspace = true
 template-core.workspace  = true
 template-stask.workspace = true
+strict-standard.workspace = true
 bpaf.workspace           = true
 thiserror.workspace      = true
 

@@ -469,15 +469,12 @@ mod tests {
   use crate::dom::node::IntegerValue;
   use crate::dom::node::StrInner;
   use crate::parser::Parse;
-  use crate::parser::ParseFailure;
-  use crate::parser::parse;
+  use crate::test_support::DomFixtureFailure;
+  use crate::test_support::parse_with_dom;
 
   /// Retain both syntax diagnostics and the semantic root of a renderer fixture.
-  fn dom_fixture(source: &str) -> Result<(Parse, Node), ParseFailure> {
-    parse(source).map(|parsed| {
-      let root = parsed.clone().into_dom();
-      (parsed, root)
-    })
+  fn dom_fixture(source: &str) -> Result<(Parse, Node), DomFixtureFailure> {
+    parse_with_dom(source, "the renderer fixture must parse and publish its DOM")
   }
 
   /// Retain the parsed semantic path and its optional source-backed target.

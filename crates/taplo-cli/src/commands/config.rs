@@ -16,19 +16,12 @@ pub(super) fn execute_config<E: LocalEnvironment>(
 ) -> LocalCommandFuture<'_, Result<(), CliError>> {
   Box::pin(async move {
     let mut stdout = taplo.env.stdout();
-    match command {
-      ConfigCommand::Default => {
-        stdout.write_all(toml::to_string_pretty(&default_config())?.as_bytes()).await?;
-        stdout.flush().await?;
-        Ok(())
-      }
-      ConfigCommand::Schema => {
-        stdout
-          .write_all(serde_json::to_string_pretty(&schema_for!(Config))?.as_bytes())
-          .await?;
-        stdout.flush().await?;
-        Ok(())
-      }
-    }
+    let rendered = match command {
+      ConfigCommand::Default => toml::to_string_pretty(&default_config())?,
+      ConfigCommand::Schema => serde_json::to_string_pretty(&schema_for!(Config))?,
+    };
+    stdout.write_all(rendered.as_bytes()).await?;
+    stdout.flush().await?;
+    Ok(())
   })
 }

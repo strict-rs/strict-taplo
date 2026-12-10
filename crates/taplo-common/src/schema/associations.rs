@@ -919,6 +919,7 @@ mod tests {
   use taplo::parser::Parse;
   use taplo::parser::ParseFailure;
   use taplo::parser::parse;
+  use taplo::rowan::CursorError;
   use thiserror::Error;
   use time::OffsetDateTime;
   use url::ParseError;
@@ -971,6 +972,9 @@ mod tests {
     /// Fixture syntax tree construction failed.
     #[error(transparent)]
     Parse(#[from] ParseFailure),
+    /// Fixture syntax tree navigation failed while its DOM was constructed.
+    #[error(transparent)]
+    Cursor(#[from] CursorError),
     /// Fixture syntax retained recoverable diagnostics.
     #[error(transparent)]
     Syntax(#[from] Box<PredicateFailure<Parse>>),
@@ -1024,7 +1028,7 @@ mod tests {
         |parsed| parsed.diagnostics().is_empty(),
       )
       .map_err(Box::new)?
-      .into_dom(),
+      .into_dom()?,
     )
   }
 

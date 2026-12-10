@@ -8,6 +8,8 @@ use std::collections::VecDeque;
 use std::mem::take;
 use std::sync::Arc;
 
+use itertools::process_results;
+use rowan::CursorError;
 use rowan::GreenNode;
 use rowan::WalkEvent;
 use time::Date;
@@ -48,6 +50,7 @@ use super::node::TableKind;
 use crate::HashMap;
 use crate::syntax::SyntaxElement;
 use crate::syntax::SyntaxKind;
+use crate::syntax::SyntaxNode;
 use crate::syntax::kind::ARRAY;
 use crate::syntax::kind::BOOL;
 use crate::syntax::kind::DATE;
@@ -426,26 +429,31 @@ impl DomBuilder {
   }
 
   /// Convert one syntax element into mutable DOM state.
-  fn node_from_syntax(&mut self, source_syntax: SyntaxElement) -> NodeId {
+  fn node_from_syntax(&mut self, source_syntax: SyntaxElement) -> Result<NodeId, CursorError> {
     let mut tasks = Vec::new();
-    let root = self.build_node(source_syntax, &mut tasks);
+    let root = self.build_node(source_syntax, &mut tasks)?;
 
     while let Some(task) = tasks.pop() {
       let BuildTask {
         syntax: task_syntax,
         attachment,
       } = task;
-      let node = self.build_node(task_syntax, &mut tasks);
+      let node = self.build_node(task_syntax, &mut tasks)?;
       self.attach(node, attachment);
     }
-    root
+    Ok(root)
   }
 
   /// Convert one concrete syntax element and queue its direct descendants.
-  fn build_node(&mut self, mut syntax: SyntaxElement, tasks: &mut Vec<BuildTask>) -> NodeId {
+  fn build_node(&mut self, mut syntax: SyntaxElement, tasks: &mut Vec<BuildTask>) -> Result<NodeId, CursorError> {
     while syntax.kind() == VALUE {
-      let Some(child) = syntax.as_node().and_then(rowan::SyntaxNode::first_child_or_token) else {
-        return self.invalid_unexpected(syntax);
+      let Some(child) = syntax
+        .as_node()
+        .map(rowan::SyntaxNode::first_child_or_token)
+        .transpose()?
+        .flatten()
+      else {
+        return Ok(self.invalid_unexpected(syntax));
       };
       syntax = child;
     }
@@ -453,36 +461,30 @@ impl DomBuilder {
     match syntax.kind() {
       ARRAY => {
         let array = self.insert_array(Some(syntax.clone()), ArrayKind::Inline);
-        let children = syntax
-          .as_node()
-          .map(|node| node.children().map(Into::into).collect::<Vec<SyntaxElement>>())
-          .unwrap_or_default();
+        let children = child_nodes(&syntax)?;
         tasks.extend(children.into_iter().rev().map(|child| BuildTask {
           syntax:     child,
           attachment: BuildAttachment::Array(array.clone()),
         }));
-        array
+        Ok(array)
       }
       INLINE_TABLE => self.inline_table_from_syntax(&syntax, tasks),
       ROOT => self.root_from_syntax(syntax),
-      STRING | MULTI_LINE_STRING | STRING_LITERAL | MULTI_LINE_STRING_LITERAL => self.string_from_syntax(syntax),
-      INTEGER | INTEGER_HEX | INTEGER_OCT | INTEGER_BIN => self.integer_from_syntax(syntax),
-      FLOAT => self.float_from_syntax(syntax),
-      BOOL => self.bool_from_syntax(syntax),
-      DATE_TIME_OFFSET | DATE_TIME_LOCAL | DATE | TIME => self.date_time_from_syntax(syntax),
-      _ => self.invalid_unexpected(syntax),
+      STRING | MULTI_LINE_STRING | STRING_LITERAL | MULTI_LINE_STRING_LITERAL => Ok(self.string_from_syntax(syntax)),
+      INTEGER | INTEGER_HEX | INTEGER_OCT | INTEGER_BIN => Ok(self.integer_from_syntax(syntax)),
+      FLOAT => Ok(self.float_from_syntax(syntax)),
+      BOOL => Ok(self.bool_from_syntax(syntax)),
+      DATE_TIME_OFFSET | DATE_TIME_LOCAL | DATE | TIME => Ok(self.date_time_from_syntax(syntax)),
+      _ => Ok(self.invalid_unexpected(syntax)),
     }
   }
 
   /// Allocate one inline table and queue its entries in reverse traversal order.
-  fn inline_table_from_syntax(&mut self, syntax: &SyntaxElement, tasks: &mut Vec<BuildTask>) -> NodeId {
+  fn inline_table_from_syntax(&mut self, syntax: &SyntaxElement, tasks: &mut Vec<BuildTask>) -> Result<NodeId, CursorError> {
     let table = self.insert_table(Some(syntax.clone()), false, TableKind::Inline);
-    let entries = syntax
-      .as_node()
-      .map(|node| node.children().map(Into::into).collect::<Vec<SyntaxElement>>())
-      .unwrap_or_default();
+    let entries = child_nodes(syntax)?;
     for entry in entries.into_iter().rev() {
-      let (keys, value_syntax) = entry_parts(&entry);
+      let (keys, value_syntax) = entry_parts(&entry)?;
       let child_syntax = value_syntax.unwrap_or_else(|| entry.clone());
       tasks.push(BuildTask {
         syntax:     child_syntax,
@@ -493,7 +495,7 @@ impl DomBuilder {
         },
       });
     }
-    table
+    Ok(table)
   }
 
   /// Attach one completed value to its construction destination.
@@ -540,38 +542,39 @@ impl DomBuilder {
   }
 
   /// Convert a document root and resolve its header state transitions.
-  fn root_from_syntax(&mut self, syntax: SyntaxElement) -> NodeId {
+  fn root_from_syntax(&mut self, syntax: SyntaxElement) -> Result<NodeId, CursorError> {
     let root = self.insert_table(Some(syntax.clone()), false, TableKind::Regular);
     let Some(root_syntax) = syntax.as_node() else {
       self.add_diagnostic(&root, Diagnostic::UnexpectedSyntax {
         syntax,
       });
-      return root;
+      return Ok(root);
     };
 
     let mut current = root.clone();
-    for child in root_syntax.children() {
+    for step in root_syntax.children() {
+      let child = step?;
       match child.kind() {
         TABLE_HEADER => {
-          current = self.resolve_header(&root, &child.into(), HeaderKind::Table);
+          current = self.resolve_header(&root, &child.into(), HeaderKind::Table)?;
         }
         TABLE_ARRAY_HEADER => {
-          current = self.resolve_header(&root, &child.into(), HeaderKind::ArrayTable);
+          current = self.resolve_header(&root, &child.into(), HeaderKind::ArrayTable)?;
         }
         ENTRY => {
-          let (key, entry_node) = self.entry_from_syntax(&child.into());
+          let (key, entry_node) = self.entry_from_syntax(&child.into())?;
           self.add_entry(&current, key, entry_node);
         }
         _ => {}
       }
     }
-    root
+    Ok(root)
   }
 
   /// Traverse one header's dotted path and apply its selected leaf behavior.
-  fn resolve_header(&mut self, root: &NodeId, syntax: &SyntaxElement, kind: HeaderKind) -> NodeId {
+  fn resolve_header(&mut self, root: &NodeId, syntax: &SyntaxElement, kind: HeaderKind) -> Result<NodeId, CursorError> {
     let mut current = root.clone();
-    let mut keys = header_keys(syntax).into_iter().peekable();
+    let mut keys = header_keys(syntax)?.into_iter().peekable();
     while let Some(key) = keys.next() {
       if keys.peek().is_some() {
         current = self.merge_intermediate(&current, key);
@@ -583,7 +586,7 @@ impl DomBuilder {
         HeaderKind::ArrayTable => self.resolve_array_table_leaf(&current, key, syntax),
       };
     }
-    current
+    Ok(current)
   }
 
   /// Define or merge the terminal segment of one regular table header.
@@ -750,22 +753,22 @@ impl DomBuilder {
   }
 
   /// Convert one key/value entry, introducing pseudo tables for dotted keys.
-  fn entry_from_syntax(&mut self, syntax: &SyntaxElement) -> (BuildKey, NodeId) {
-    let (path, pending_value) = entry_parts(syntax);
+  fn entry_from_syntax(&mut self, syntax: &SyntaxElement) -> Result<(BuildKey, NodeId), CursorError> {
+    let (path, pending_value) = entry_parts(syntax)?;
     let mut segments = path.into_iter();
     let first = segments.next().unwrap_or_else(|| invalid_key(syntax.clone()));
     let entry_node = match pending_value {
-      Some(value_syntax) => self.node_from_syntax(value_syntax),
+      Some(value_syntax) => self.node_from_syntax(value_syntax)?,
       None => self.invalid_unexpected(syntax.clone()),
     };
 
     let remaining = segments.collect::<Vec<_>>();
     if remaining.is_empty() {
-      return (first, entry_node);
+      return Ok((first, entry_node));
     }
 
     let top = self.dotted_entry_value(&first, remaining, &entry_node);
-    (first, top)
+    Ok((first, top))
   }
 
   /// Add an entry while preserving history and collecting semantic conflicts.
@@ -803,8 +806,7 @@ impl DomBuilder {
   fn merge_pseudo_entries(&mut self, table: &NodeId, entry_index: usize, existing_node: &NodeId, node: &NodeId) {
     let merged_entries = self
       .table_mut(node)
-      .map(|new_table| new_table.entries.take_ordered())
-      .unwrap_or_default();
+      .map_or_default(|new_table| new_table.entries.take_ordered());
     for entry in merged_entries {
       self.add_key_occurrence(table, entry_index, entry.key.syntax.clone());
       self.add_entry(existing_node, entry.key, entry.node);
@@ -1013,15 +1015,15 @@ fn freeze_array(array: BuildArray) -> NodeSeed {
   clippy::single_call_fn,
   reason = "the module entry point owns the sole two-phase construction boundary exposed to the parent dom module"
 )]
-pub(super) fn node_from_syntax(syntax: SyntaxElement) -> Node {
-  let syntax_guards = syntax_green_guards(&syntax);
+pub(super) fn node_from_syntax(syntax: SyntaxElement) -> Result<Node, CursorError> {
+  let syntax_guards = syntax_green_guards(&syntax)?;
   let mut builder = DomBuilder {
     nodes:      Vec::new(),
     identities: Vec::new(),
-    comments:   Arc::new(CommentStore::from_syntax(&syntax)),
+    comments:   Arc::new(CommentStore::from_syntax(&syntax)?),
   };
-  let root = builder.node_from_syntax(syntax);
-  builder.freeze(&root, syntax_guards)
+  let root = builder.node_from_syntax(syntax)?;
+  Ok(builder.freeze(&root, syntax_guards))
 }
 
 /// Retain every syntax node's shallow green reference in parent-before-child order.
@@ -1029,47 +1031,62 @@ pub(super) fn node_from_syntax(syntax: SyntaxElement) -> Node {
   clippy::single_call_fn,
   reason = "the named helper isolates green-node lifetime retention from mutable DOM construction and freezing"
 )]
-fn syntax_green_guards(syntax: &SyntaxElement) -> VecDeque<GreenNode> {
+fn syntax_green_guards(syntax: &SyntaxElement) -> Result<VecDeque<GreenNode>, CursorError> {
   let Some(root) = syntax.ancestors().last() else {
-    return VecDeque::new();
+    return Ok(VecDeque::new());
   };
-  root
-    .preorder()
-    .filter_map(|event| match event {
-      WalkEvent::Enter(node) => Some(node.green().clone()),
-      WalkEvent::Leave(_) => None,
-    })
-    .collect()
+  process_results(root.preorder(), |events| {
+    events
+      .filter_map(|event| match event {
+        WalkEvent::Enter(node) => Some(node.green().clone()),
+        WalkEvent::Leave(_) => None,
+      })
+      .collect()
+  })
+}
+
+/// Collect the child nodes of one syntax element in source order.
+fn child_nodes(syntax: &SyntaxElement) -> Result<Vec<SyntaxElement>, CursorError> {
+  let Some(node) = syntax.as_node() else {
+    return Ok(Vec::new());
+  };
+  node.children().map(|step| step.map(SyntaxElement::from)).collect()
+}
+
+/// Step to the first child node of one syntax element.
+fn first_child_node(syntax: &SyntaxElement) -> Result<Option<SyntaxNode>, CursorError> {
+  let Some(node) = syntax.as_node() else {
+    return Ok(None);
+  };
+  node.first_child()
 }
 
 /// Decode keys from one `KEY` syntax node.
-pub(super) fn keys_from_syntax(syntax: &SyntaxElement) -> impl ExactSizeIterator<Item = Key> + use<> {
-  build_keys_from_syntax(syntax).into_iter().map(|key| key.freeze())
+pub(super) fn keys_from_syntax(syntax: &SyntaxElement) -> Result<impl ExactSizeIterator<Item = Key> + use<>, CursorError> {
+  Ok(build_keys_from_syntax(syntax)?.into_iter().map(|key| key.freeze()))
 }
 
 /// Collect mutable decoded keys from one `KEY` syntax node.
-fn build_keys_from_syntax(syntax: &SyntaxElement) -> Vec<BuildKey> {
-  syntax
-    .as_node()
-    .map(|node| {
-      node
-        .children_with_tokens()
-        .filter(|child| child.kind() == IDENT)
-        .map(key_from_syntax)
-        .collect()
-    })
-    .unwrap_or_default()
+fn build_keys_from_syntax(syntax: &SyntaxElement) -> Result<Vec<BuildKey>, CursorError> {
+  let Some(node) = syntax.as_node() else {
+    return Ok(Vec::new());
+  };
+  process_results(node.children_with_tokens(), |children| {
+    children.filter(|child| child.kind() == IDENT).map(key_from_syntax).collect()
+  })
 }
 
+/// One entry's decoded key segments and its optional value syntax.
+type EntryParts = (Vec<BuildKey>, Option<SyntaxElement>);
+
 /// Split one entry into decoded key segments and its optional value syntax.
-fn entry_parts(syntax: &SyntaxElement) -> (Vec<BuildKey>, Option<SyntaxElement>) {
-  let key_node = syntax.as_node().and_then(rowan::SyntaxNode::first_child);
-  let keys = key_node
-    .as_ref()
-    .map(|candidate| build_keys_from_syntax(&candidate.clone().into()))
-    .unwrap_or_default();
-  let entry_value = key_node.and_then(|candidate| candidate.next_sibling()).map(Into::into);
-  (keys, entry_value)
+fn entry_parts(syntax: &SyntaxElement) -> Result<EntryParts, CursorError> {
+  let Some(key_node) = first_child_node(syntax)? else {
+    return Ok((Vec::new(), None));
+  };
+  let entry_value = key_node.next_sibling()?.map(SyntaxElement::from);
+  let keys = build_keys_from_syntax(&key_node.into())?;
+  Ok((keys, entry_value))
 }
 
 /// Collect header keys from the first `KEY` child.
@@ -1077,12 +1094,11 @@ fn entry_parts(syntax: &SyntaxElement) -> (Vec<BuildKey>, Option<SyntaxElement>)
   clippy::single_call_fn,
   reason = "the named helper distinguishes header key decoding from the entry key-and-value split of entry_parts"
 )]
-fn header_keys(syntax: &SyntaxElement) -> Vec<BuildKey> {
-  syntax
-    .as_node()
-    .and_then(rowan::SyntaxNode::first_child)
-    .map(|key| build_keys_from_syntax(&key.into()))
-    .unwrap_or_default()
+fn header_keys(syntax: &SyntaxElement) -> Result<Vec<BuildKey>, CursorError> {
+  let Some(key) = first_child_node(syntax)? else {
+    return Ok(Vec::new());
+  };
+  build_keys_from_syntax(&key.into())
 }
 
 /// Decode one syntax-backed key.

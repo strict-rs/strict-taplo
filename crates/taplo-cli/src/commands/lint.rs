@@ -45,6 +45,11 @@ pub(super) fn execute_lint<E: LocalEnvironment>(
 }
 
 /// Prepare command-selected schema associations before document validation.
+#[allow(
+  clippy::single_call_fn,
+  reason = "This function registers schema associations from the command line, the configuration and the catalogs before any document is \
+            linted."
+)]
 fn prepare_schema_associations<'operation, E: LocalEnvironment>(
   taplo: &'operation Taplo<E>,
   command: &'operation LintCommand,
@@ -127,6 +132,10 @@ fn lint_files<E: LocalEnvironment>(
 }
 
 /// Lint one host file.
+#[allow(
+  clippy::single_call_fn,
+  reason = "This function reads one file and lints its text. The batch loop logs its error and moves to the next file."
+)]
 fn lint_file<'operation, E: LocalEnvironment>(
   taplo: &'operation Taplo<E>,
   file: &'operation Path,
@@ -153,7 +162,7 @@ fn lint_source<'operation, E: LocalEnvironment>(
       return Err(CliFailure::SyntaxErrors.into());
     }
 
-    let dom = parse.into_dom();
+    let dom = parse.into_dom()?;
     if let Err(errors) = dom.validate() {
       print_semantic_errors(taplo, &SimpleFile::new(display_path, source), errors.into_iter()).await?;
       return Err(CliFailure::SemanticErrors.into());

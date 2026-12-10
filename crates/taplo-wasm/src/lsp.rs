@@ -54,6 +54,11 @@ struct TaploWasmLspInner {
 }
 
 /// Construct exported state around one fully initialized local server.
+#[allow(
+  clippy::single_call_fn,
+  reason = "This function builds `TaploWasmLsp` from a server, a world and an output interface. The struct's state is private to this \
+            module and `create_lsp` in the crate root is the caller."
+)]
 pub(super) fn new(
   server: LocalServer<LocalWorld<WasmEnvironment>>,
   world: LocalWorld<WasmEnvironment>,

@@ -15,6 +15,7 @@ use crate::formatter::Options;
 use crate::formatter::OptionsIncomplete;
 use crate::formatter::ScopedOptions;
 use crate::parser::parse;
+use crate::test_support::parse_with_dom;
 
 /// Expected text and the complete native formatting result.
 type FormattedObservation = (String, Result<String, FormatError>);
@@ -137,22 +138,23 @@ fn public_entry_points_preserve_syntax_contracts() -> Result<(), impl Debug> {
   };
   let roots = parse("b=2\na=1\n").map(|parsed| {
     let green = formatter::format_green(parsed.green().clone(), &options);
-    let syntax = parsed.clone().into_syntax();
-    let formatted = formatter::format_syntax(&syntax, &options);
-    let entry = syntax.children().next().map(|child| {
-      let rendered = formatter::format_syntax(&child, &options);
-      (child, rendered)
+    let rooted = parsed.clone().into_syntax().map(|syntax| {
+      let formatted = formatter::format_syntax(&syntax, &options);
+      let entry = syntax
+        .first_child()
+        .map(|first| first.map(|child| (formatter::format_syntax(&child, &options), child)));
+      (formatted, entry)
     });
-    (parsed, green, formatted, entry)
+    (parsed, green, rooted)
   });
   let scoped = parse("value    =1\n").map(|parsed| {
-    let full_range = parsed.clone().into_syntax().text_range();
-    let formatted = formatter::format_with_scopes(
-      &parsed.clone().into_dom(),
-      &Options::default(),
-      &[full_range],
-      ScopedOptions::default(),
-    );
+    let formatted = parsed.clone().into_syntax().and_then(|syntax| {
+      let full_range = syntax.text_range();
+      parsed
+        .clone()
+        .into_dom()
+        .map(|dom| formatter::format_with_scopes(&dom, &Options::default(), &[full_range], ScopedOptions::default()))
+    });
     (parsed, formatted)
   });
   ensure_that(
@@ -160,11 +162,17 @@ fn public_entry_points_preserve_syntax_contracts() -> Result<(), impl Debug> {
     "public formatter entry points must preserve root policy, non-root source, and error ranges",
     |observed| {
       observed.0.as_ref().is_ok_and(|root| {
-        root.1 == "a = 1\nb = 2" && root.2 == root.1 && root.3.as_ref().is_some_and(|entry| entry.1 == entry.0.to_string())
-      }) && observed
-        .1
-        .as_ref()
-        .is_ok_and(|scope| scope.1.as_ref().is_ok_and(|formatted| formatted == "value    =1\n"))
+        root.1 == Ok("a = 1\nb = 2".to_owned())
+          && root
+            .2
+            .as_ref()
+            .is_ok_and(|rooted| rooted.0 == root.1 && matches!(rooted.1, Ok(Some(ref entry)) if entry.0 == Ok(entry.1.to_string())))
+      }) && observed.1.as_ref().is_ok_and(|scope| {
+        scope
+          .1
+          .as_ref()
+          .is_ok_and(|formatted| formatted.as_ref().is_ok_and(|text| text == "value    =1\n"))
+      })
     },
   )
   .map(drop)
@@ -1286,12 +1294,12 @@ sort_me = ["1", "2", "3"]
 sort_me_not = ["3", "2", "1"]
 "#;
 
-  let observed = parse(src).map(|parsed| {
+  let observed = parse_with_dom(src, "the path-scope fixture must parse and publish its DOM").map(|(parsed, dom)| {
     let scopes = [("foo.sort_me", OptionsIncomplete {
       reorder_arrays: Some(true),
       ..Default::default()
     })];
-    let formatted = formatter::format_with_path_scopes(&parsed.clone().into_dom(), &Options::default(), &[], scopes);
+    let formatted = formatter::format_with_path_scopes(&dom, &Options::default(), &[], scopes);
     (parsed, ensure_formatted(expected, formatted))
   });
   ensure_that(

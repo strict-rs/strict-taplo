@@ -68,7 +68,7 @@ fn format_stdin<E: LocalEnvironment>(taplo: &mut Taplo<E>, command: FormatComman
 
     let format_options = format_options(&config, &command, &display_path)?;
     let error_ranges = parse.diagnostics().iter().map(parser::Diagnostic::range).collect::<Vec<_>>();
-    let dom = parse.into_dom();
+    let dom = parse.into_dom()?;
     let formatted = formatter::format_with_path_scopes(&dom, &format_options, &error_ranges, config.format_scopes(&display_path))?;
 
     if command.output.check {
@@ -86,6 +86,10 @@ fn format_stdin<E: LocalEnvironment>(taplo: &mut Taplo<E>, command: FormatComman
 
 /// Report that diff output is not available to the browser build.
 #[cfg(target_arch = "wasm32")]
+#[allow(
+  clippy::single_call_fn,
+  reason = "This function reports that `--diff` is unavailable on wasm32. The native build defines the same function as the diff writer."
+)]
 fn print_diff<E: LocalEnvironment>(
   _taplo: &Taplo<E>,
   _path: &Path,
@@ -100,6 +104,11 @@ fn print_diff<E: LocalEnvironment>(
 
 /// Write one colored unified-style diff.
 #[cfg(not(target_arch = "wasm32"))]
+#[allow(
+  clippy::single_call_fn,
+  reason = "This function writes the rendered diff to standard output on native targets. The wasm32 build defines the same function as a \
+            warning."
+)]
 fn print_diff<'operation, E: LocalEnvironment>(
   taplo: &'operation Taplo<E>,
   path: &'operation Path,
@@ -144,7 +153,7 @@ fn format_files<E: LocalEnvironment>(taplo: &mut Taplo<E>, mut command: FormatCo
       }
 
       let error_ranges = parse.diagnostics().iter().map(parser::Diagnostic::range).collect::<Vec<_>>();
-      let dom = parse.into_dom();
+      let dom = parse.into_dom()?;
       let formatted = formatter::format_with_path_scopes(&dom, &format_options, &error_ranges, config.format_scopes(&path))?;
 
       if source == formatted {
@@ -214,6 +223,10 @@ fn append_equal_context(slices: &[&str], index: usize, hunk_count: usize, accumu
 
 /// Render a compact unified-style line diff.
 #[cfg(not(target_arch = "wasm32"))]
+#[allow(
+  clippy::single_call_fn,
+  reason = "This function builds the unified diff text from two sources and a color flag. The format tests compare its output directly."
+)]
 fn render_diff(path: &Path, original: &str, formatted: &str, colors: bool) -> String {
   use anstyle::AnsiColor;
   use anstyle::Style;

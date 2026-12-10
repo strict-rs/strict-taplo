@@ -6,6 +6,7 @@ use template_core::CoreError;
 use template_core::cli::context::CommandContext;
 use template_core::cli::output::plain;
 use template_core::cli::runner::CommandFailure;
+use template_core::cli::runner::CommandFailureRendering;
 
 /// Every failure introduced by a strict-Taplo extension command.
 #[derive(Debug, thiserror::Error)]
@@ -36,7 +37,7 @@ impl From<CoreError> for StaskError {
 }
 
 impl CommandFailure for StaskError {
-  fn render(&self, context: &CommandContext, program: &str) -> template_core::Result<()> {
+  fn render(&self, context: &CommandContext, program: &str) -> template_core::Result<CommandFailureRendering> {
     match *self {
       Self::Core(ref source) => source.render(context, program),
       Self::UnsupportedTomlTestHost {
@@ -44,7 +45,10 @@ impl CommandFailure for StaskError {
       }
       | Self::PathUnicode {
         ..
-      } => context.output().error(plain(format!("{program}: {self}"))),
+      } => context
+        .output()
+        .error(plain(format!("{program}: {self}")))
+        .map(|()| CommandFailureRendering::Diagnostic),
     }
   }
 }
