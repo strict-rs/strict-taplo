@@ -1,15 +1,15 @@
 [package]
-name         = "stask"
-version      .workspace = true
-edition      .workspace = true
-license-file .workspace = true
-authors      .workspace = true
-repository   .workspace = true
-publish      .workspace = true
-readme       .workspace = true
-description  = "Repository-specific `x` extension runner for the installed `template` workflow."
-default-run  = "stask"
-rust-version = { workspace = true }
+name = "stask"
+version = "0.16.0"
+edition = "2024"
+authors = ["tamasfe", "Takumi"]
+repository = "https://github.com/strict-rs/strict-taplo"
+rust-version = "1.100"
+license = "MIT"
+publish = false
+readme = "../README.md"
+description = "Repository-specific `x` extension runner for the installed `template` workflow."
+default-run = "stask"
 
 [lib]
 name = "stask"
@@ -19,15 +19,329 @@ path = "src/lib.rs"
 name = "stask"
 path = "src/main.rs"
 
-[lints]
-workspace = true
-
 [dependencies]
-template-core.workspace  = true
-template-stask.workspace = true
-strict-standard.workspace = true
-bpaf.workspace           = true
-thiserror.workspace      = true
+bpaf = { version = "0.10.0", registry = "strict", default-features = false }
+strict-standard = { version = "0.2.0", registry = "strict" }
+template-core = { version = "0.6.2", registry = "strict" }
+template-stask = { version = "0.6.2", registry = "strict" }
+thiserror = { version = "2.1.0", registry = "strict" }
 
 [dev-dependencies]
-strict-test-support.workspace = true
+strict-test-support = { version = "0.2.0", registry = "strict" }
+
+[workspace]
+resolver = "3"
+
+[patch.crates-io]
+proc-macro2 = { version = "=1.0.108", registry = "strict" }
+quote = { version = "=1.0.48", registry = "strict" }
+syn = { version = "=3.0.11", registry = "strict" }
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "deny"
+missing_debug_implementations = "deny"
+unreachable_pub = "deny"
+trivial_casts = "deny"
+trivial_numeric_casts = "deny"
+unused_lifetimes = "deny"
+unused_qualifications = "deny"
+unused_import_braces = "deny"
+unused_extern_crates = "deny"
+unused_results = "deny"
+unused_macro_rules = "deny"
+single_use_lifetimes = "deny"
+elided_lifetimes_in_paths = "deny"
+meta_variable_misuse = "deny"
+non_ascii_idents = "deny"
+noop_method_call = "deny"
+macro_use_extern_crate = "deny"
+absolute_paths_not_starting_with_crate = "deny"
+variant_size_differences = "deny"
+redundant_lifetimes = "deny"
+refining_impl_trait_internal = "deny"
+refining_impl_trait_reachable = "deny"
+ambiguous_negative_literals = "deny"
+async_fn_in_trait = "allow"
+missing_copy_implementations = "warn"
+
+[lints.rust.future_incompatible]
+level = "deny"
+priority = -1
+
+[lints.rust.rust_2018_idioms]
+level = "deny"
+priority = -1
+
+[lints.rust.rust_2021_compatibility]
+level = "deny"
+priority = -1
+
+[lints.rust.rust_2024_compatibility]
+level = "deny"
+priority = -1
+
+[lints.rust.nonstandard_style]
+level = "deny"
+priority = -1
+
+[lints.rust.let_underscore]
+level = "deny"
+priority = -1
+
+[lints.rust.unused]
+level = "deny"
+priority = -1
+
+[lints.rust.deprecated_safe]
+level = "deny"
+priority = -1
+
+[lints.rust.keyword_idents]
+level = "deny"
+priority = -1
+
+[lints.rustdoc]
+broken_intra_doc_links = "deny"
+private_intra_doc_links = "deny"
+missing_crate_level_docs = "deny"
+bare_urls = "deny"
+unescaped_backticks = "deny"
+invalid_rust_codeblocks = "deny"
+
+[lints.clippy]
+as_conversions = "deny"
+as_underscore = "deny"
+as_ptr_cast_mut = "deny"
+cast_lossless = "deny"
+cast_possible_truncation = "deny"
+cast_possible_wrap = "deny"
+cast_precision_loss = "deny"
+cast_sign_loss = "deny"
+cast_ptr_alignment = "deny"
+char_lit_as_u8 = "deny"
+fn_to_numeric_cast_any = "deny"
+ptr_as_ptr = "deny"
+borrow_as_ptr = "deny"
+float_arithmetic = "deny"
+float_cmp = "deny"
+float_cmp_const = "deny"
+lossy_float_literal = "deny"
+integer_division = "deny"
+integer_division_remainder_used = "deny"
+modulo_arithmetic = "deny"
+arithmetic_side_effects = "deny"
+invalid_upcast_comparisons = "deny"
+suspicious_xor_used_as_pow = "deny"
+unchecked_time_subtraction = "deny"
+mem_forget = "deny"
+clone_on_ref_ptr = "deny"
+undocumented_unsafe_blocks = "deny"
+multiple_unsafe_ops_per_block = "deny"
+unnecessary_safety_comment = "deny"
+unnecessary_safety_doc = "deny"
+transmute_ptr_to_ref = "deny"
+transmute_ptr_to_ptr = "deny"
+transmute_undefined_repr = "deny"
+ref_as_ptr = "deny"
+ptr_eq = "deny"
+rc_buffer = "deny"
+rc_mutex = "deny"
+mutex_atomic = "deny"
+mutex_integer = "deny"
+non_send_fields_in_send_ty = "deny"
+mod_module_files = "deny"
+absolute_paths = "deny"
+semicolon_if_nothing_returned = "deny"
+semicolon_outside_block = "deny"
+explicit_iter_loop = "deny"
+explicit_into_iter_loop = "deny"
+manual_let_else = "deny"
+redundant_else = "deny"
+map_unwrap_or = "deny"
+needless_collect = "deny"
+redundant_pub_crate = "deny"
+borrowed_box = "deny"
+box_collection = "deny"
+redundant_allocation = "deny"
+vec_box = "deny"
+unnecessary_box_returns = "deny"
+manual_async_fn = "deny"
+large_futures = "deny"
+missing_safety_doc = "deny"
+missing_panics_doc = "deny"
+missing_errors_doc = "deny"
+missing_assert_message = "deny"
+missing_asserts_for_indexing = "deny"
+must_use_candidate = "deny"
+return_self_not_must_use = "deny"
+unused_self = "deny"
+unused_async = "deny"
+unused_trait_names = "deny"
+needless_pass_by_value = "deny"
+needless_pass_by_ref_mut = "deny"
+inefficient_to_string = "deny"
+string_add_assign = "deny"
+same_name_method = "deny"
+same_functions_in_if_condition = "deny"
+trait_duplication_in_bounds = "deny"
+type_repetition_in_bounds = "deny"
+iter_over_hash_type = "deny"
+iter_without_into_iter = "deny"
+into_iter_without_iter = "deny"
+pattern_type_mismatch = "deny"
+rest_pat_in_fully_bound_structs = "deny"
+wildcard_enum_match_arm = "deny"
+match_wild_err_arm = "deny"
+match_wildcard_for_single_variants = "deny"
+match_same_arms = "deny"
+match_bool = "deny"
+todo = "deny"
+unimplemented = "deny"
+unreachable = "deny"
+panic = "deny"
+panic_in_result_fn = "deny"
+empty_loop = "deny"
+empty_drop = "deny"
+empty_enums = "deny"
+empty_structs_with_brackets = "deny"
+empty_enum_variants_with_brackets = "deny"
+unwrap_used = "deny"
+expect_used = "deny"
+unwrap_in_result = "deny"
+get_unwrap = "deny"
+indexing_slicing = "deny"
+string_slice = "deny"
+map_err_ignore = "deny"
+ok_expect = "deny"
+error_impl_error = "deny"
+result_large_err = "deny"
+dbg_macro = "deny"
+print_stdout = "deny"
+print_stderr = "deny"
+use_debug = "deny"
+verbose_file_reads = "deny"
+non_ascii_literal = "deny"
+missing_const_for_fn = "deny"
+if_then_some_else_none = "deny"
+option_option = "deny"
+result_unit_err = "deny"
+linkedlist = "deny"
+needless_continue = "deny"
+needless_return = "deny"
+needless_for_each = "deny"
+needless_raw_strings = "deny"
+needless_raw_string_hashes = "deny"
+needless_bitwise_bool = "deny"
+should_panic_without_expect = "deny"
+string_lit_as_bytes = "deny"
+string_lit_chars_any = "deny"
+unseparated_literal_suffix = "deny"
+unnecessary_wraps = "deny"
+unnecessary_self_imports = "deny"
+unnested_or_patterns = "deny"
+unreadable_literal = "deny"
+useless_let_if_seq = "deny"
+redundant_clone = "deny"
+redundant_type_annotations = "deny"
+redundant_closure_for_method_calls = "deny"
+implicit_clone = "deny"
+implicit_hasher = "deny"
+items_after_statements = "deny"
+mixed_read_write_in_expression = "deny"
+str_to_string = "deny"
+string_add = "deny"
+format_push_string = "deny"
+or_fun_call = "deny"
+suboptimal_flops = "deny"
+suspicious_operation_groupings = "deny"
+shadow_unrelated = "deny"
+shadow_reuse = "deny"
+shadow_same = "deny"
+similar_names = "deny"
+min_ident_chars = "deny"
+self_named_constructors = "deny"
+wildcard_imports = "deny"
+enum_glob_use = "deny"
+exit = "deny"
+create_dir = "deny"
+partial_pub_fields = "deny"
+multiple_inherent_impl = "deny"
+tests_outside_test_module = "deny"
+wildcard_dependencies = "deny"
+multiple_crate_versions = "deny"
+negative_feature_names = "deny"
+redundant_feature_names = "deny"
+cargo_common_metadata = "deny"
+let_underscore_must_use = "deny"
+let_underscore_untyped = "deny"
+let_underscore_future = "deny"
+fn_params_excessive_bools = "deny"
+struct_excessive_bools = "deny"
+large_enum_variant = "deny"
+large_stack_arrays = "deny"
+large_stack_frames = "deny"
+large_types_passed_by_value = "deny"
+large_include_file = "deny"
+large_digit_groups = "deny"
+uninlined_format_args = "deny"
+nonstandard_macro_braces = "deny"
+range_minus_one = "deny"
+range_plus_one = "deny"
+path_buf_push_overwrite = "deny"
+iter_on_empty_collections = "deny"
+iter_on_single_items = "deny"
+naive_bytecount = "deny"
+no_effect_underscore_binding = "deny"
+disallowed_script_idents = "deny"
+unicode_not_nfc = "deny"
+infinite_loop = "deny"
+missing_docs_in_private_items = "deny"
+allow_attributes = "allow"
+allow_attributes_without_reason = "deny"
+else_if_without_else = "warn"
+single_call_fn = "warn"
+implicit_return = "allow"
+self_named_module_files = "allow"
+semicolon_inside_block = "allow"
+separated_literal_suffix = "allow"
+question_mark_used = "allow"
+pub_use = "allow"
+ref_binding_to_reference = "allow"
+blanket_clippy_restriction_lints = "allow"
+
+[lints.clippy.correctness]
+level = "deny"
+priority = -1
+
+[lints.clippy.suspicious]
+level = "deny"
+priority = -1
+
+[lints.clippy.complexity]
+level = "deny"
+priority = -1
+
+[lints.clippy.perf]
+level = "deny"
+priority = -1
+
+[lints.clippy.style]
+level = "deny"
+priority = -1
+
+[lints.clippy.pedantic]
+level = "deny"
+priority = -1
+
+[lints.clippy.nursery]
+level = "deny"
+priority = -1
+
+[lints.clippy.cargo]
+level = "deny"
+priority = -1
+
+[lints.clippy.restriction]
+level = "allow"
+priority = -1

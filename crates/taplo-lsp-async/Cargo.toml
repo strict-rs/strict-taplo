@@ -1,5 +1,6 @@
 [package]
 name         = "taplo-lsp-async"
+publish      = ["strict"]
 description  = "Local and concurrent JSON-RPC/LSP server runtimes"
 version      = { workspace = true }
 categories   = ["asynchronous", "development-tools", "network-programming"]

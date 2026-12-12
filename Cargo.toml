@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/*", "stask"]
+members = ["crates/*"]
 resolver = "3"
 
 [workspace.package]
@@ -9,102 +9,81 @@ version = "0.16.0"
 publish = false
 license      = "MIT"
 license-file = "LICENSE"
-rust-version = "1.98"
+rust-version = "1.100"
 repository   = "https://github.com/strict-rs/strict-taplo"
 
 [workspace.dependencies]
-taplo-lsp-async = { version = "0.16.0", path = "crates/taplo-lsp-async", default-features = false }
-taplo        = { version = "0.16.0", path = "crates/taplo", default-features = false }
-taplo-cli      = { version = "0.16.0", path = "crates/taplo-cli", default-features = false }
-taplo-common = { version = "0.16.0", path = "crates/taplo-common", default-features = false }
-taplo-lsp    = { version = "0.16.0", path = "crates/taplo-lsp", default-features = false }
-taplo-test-support = { version = "0.16.0", path = "crates/taplo-test-support" }
+taplo-lsp-async = { version = "0.16.0", registry = "strict", path = "crates/taplo-lsp-async", default-features = false }
+taplo        = { version = "0.16.0", path = "crates/taplo", registry = "strict", default-features = false }
+taplo-cli      = { version = "0.16.0", registry = "strict", path = "crates/taplo-cli", default-features = false }
+taplo-common = { version = "0.16.0", registry = "strict", path = "crates/taplo-common", default-features = false }
+taplo-lsp    = { version = "0.16.0", registry = "strict", path = "crates/taplo-lsp", default-features = false }
+taplo-test-support = { path = "crates/taplo-test-support" }
 
-clap               = { version = "4.6.7", default-features = false, features = ["std"] }
+clap               = { version = "4.6.10", default-features = false, features = ["std"] }
 futures            = { version = "0.3.34" }
 getrandom          = { version = "0.4", default-features = false }
 glob               = { version = "0.3" }
 globset            = "0.4"
 hex                = { version = "0.4" }
-indexmap           = { version = "2.14" }
+indexmap           = { version = "2.15" }
 itertools          = { version = "0.15.0" }
 lsp-types          = { version = "0.97.0" }
-parking_lot        = { path = "../parking_lot", version = "0.13.0" }
+parking_lot        = { version = "0.13.1", registry = "strict" }
 regex              = { version = "1.13" }
 reqwest            = { version = "0.13.5", default-features = false }
-rowan              = { version = "0.17.0", path = "../strict-rowan"}
-schemars           = { version = "1.2.2" }
+rowan              = { version = "0.18.0", registry = "strict" }
+schemars           = { version = "1.2.3" }
 serde              = { version = "1" }
 serde_json         = "1"
 sha1               = { version = "0.11.0" }
-thiserror          = { version = "2.1.0", path = "../strict-thiserror"}
+thiserror          = { version = "2.1.0", registry = "strict" }
 time               = { version = "0.3.55" }
-tokio              = { version = "1.53.1", default-features = false }
-toml               = "1.1"
-tracing            = { version = "0.4.0", path = "../strict-tracing/tracing"}
-tracing-subscriber = { version = "0.4.0", path = "../strict-tracing/tracing-subscriber"}
-url                = { version = "2.5.8" }
+tokio              = { version = "1.54.2", default-features = false }
+toml               = "1.2"
+tracing            = { version = "0.4.0", registry = "strict" }
+tracing-subscriber = { version = "0.4.0", registry = "strict" }
+url                = { version = "2.5.9" }
 
 # Consolidated
-logos      = { version = "0.17.0", path = "../strict-logos"}
+logos      = { version = "0.17.0", registry = "strict" }
 codespan-reporting = { version = "0.13.1" }
 async-ctrlc   = { version = "1.2.0", features = ["stream"] }
-clap_complete = { version = "4.6.11" }
+clap_complete = { version = "4.6.12" }
 prettydiff    = { version = "0.9.0", default-features = false }               # `prettydiff` is also a CLI that pulls in `clap` by default
 json_value_merge   = { version = "2.0.1" }
-jsonschema         = { version = "0.56.0", default-features = false }
-lru                = { version = "0.18.4" }
+jsonschema         = { version = "0.65.0", default-features = false }
+lru                = { version = "0.19.2" }
 percent-encoding   = { version = "2.3.2" }
 semver             = { version = "1.0.28", features = ["serde"] }
 figment     = { version = "0.10.19", features = ["json"] }
 console_error_panic_hook = { version = "0.1.7" }
 serde-wasm-bindgen       = { version = "0.6.5" }
 # Bump all together since it's a monorepo
-js-sys               = { version = "0.3.107", path = "../wasm-bindgen/crates/js-sys" }
-wasm-bindgen         = { version = "0.2.130", path = "../wasm-bindgen" }
-wasm-bindgen-futures = { version = "0.4.80", path = "../wasm-bindgen/crates/futures" }
+js-sys               = { version = "0.3.108", registry = "strict" }
+wasm-bindgen         = { version = "0.2.131", registry = "strict" }
+wasm-bindgen-futures = { version = "0.4.81", registry = "strict" }
 
 # Consolidated Dev Deps
 criterion        = { version = "0.8" }   # criterion -> clap
-pprof = { version = "0.16.0",  features = ["flamegraph", "criterion"], path = "../strict-pprof-rs"} # pprof -> criterion -> clap
+pprof = { version = "0.16.0", registry = "strict", features = ["flamegraph", "criterion"] } # pprof -> criterion -> clap
 
-bpaf = { version = "0.10.0", default-features = false, path = "../strict-bpaf"}
-template-core = { version = "0.5.2", path = "../template-rs/crates/template-core"}
-template-stask = { version = "0.5.2", path = "../template-rs/crates/template-stask"}
-strict-test-support = { version = "0.1.1", path = "../strict-test-support-rs/crates/strict-test-support"}
-strict-standard = { version = "0.1.0", path = "../strict-standard-rs/crates/strict-standard"}
+bpaf = { version = "0.10.0", default-features = false, registry = "strict" }
+strict-test-support = { version = "0.2.0", registry = "strict" }
+strict-standard = { version = "0.2.0", registry = "strict" }
 
 anstyle = "1"
-proptest = { version = "2.1.0", features = ["std", "strict-test"], default-features = false, path = "../strict-proptest/proptest"}
+proptest = { version = "2.1.0", features = ["std", "strict-test"], default-features = false, registry = "strict" }
 
 [patch.crates-io]
-thiserror-impl = { path = "../strict-thiserror/impl" }
-pprof = { path = "../strict-pprof-rs" }
-bpaf = { path = "../strict-bpaf" }
-tracing = { path = "../strict-tracing/tracing" }
-tracing-core = { path = "../strict-tracing/tracing-core" }
-tracing-attributes = { path = "../strict-tracing/tracing-attributes" }
-tracing-attributes-internal = { path = "../strict-tracing/tracing-attributes-internal" }
-tracing-log = { path = "../strict-tracing/tracing-log" }
-tracing-subscriber = { path = "../strict-tracing/tracing-subscriber" }
-rowan = { path = "../strict-rowan" }
-thiserror = { path = "../strict-thiserror" }
-js-sys = { path = "../wasm-bindgen/crates/js-sys" }
-wasm-bindgen = { path = "../wasm-bindgen" }
-wasm-bindgen-futures = { path = "../wasm-bindgen/crates/futures" }
-proc-macro2 = { path = "../strict-proc-macro" }
-parking_lot = { path = "../parking_lot" }
-lock_api = { path = "../parking_lot/lock_api" }
-parking_lot_core = { path = "../parking_lot/core" }
-"chrono" = {  version = "0.5.0", path = "../strict-chrono" }
-"logos" = {  version = "0.17.0", path = "../strict-logos" }
-"logos-codegen" = {  version = "0.17.0", path = "../strict-logos/logos-codegen" }
-"logos-derive" = {  version = "0.17.0", path = "../strict-logos/logos-derive" }
-"proptest" = {  version = "2.1.0", path = "../strict-proptest/proptest" }
-"wasm-bindgen-macro" = {  version = "0.2.130", path = "../wasm-bindgen/crates/macro" }
-"wasm-bindgen-macro-support" = {  version = "0.2.130", path = "../wasm-bindgen/crates/macro-support" }
-"wasm-bindgen-shared" = {  version = "0.2.130", path = "../wasm-bindgen/crates/shared" }
-"web-sys" = {  version = "0.3.107", path = "../wasm-bindgen/crates/web-sys" }
+proc-macro2 = { version = "=1.0.108", registry = "strict" }
+quote = { version = "=1.0.48", registry = "strict" }
+syn = { version = "=3.0.11", registry = "strict" }
+thiserror = { version = "=2.1.0", registry = "strict" }
+js-sys = { version = "=0.3.108", registry = "strict" }
+wasm-bindgen = { version = "=0.2.131", registry = "strict" }
+wasm-bindgen-futures = { version = "=0.4.81", registry = "strict" }
+"web-sys" = { version = "=0.3.108", registry = "strict" }
 
 [patch."https://github.com/strict-rs/strict-taplo.git"]
 taplo = { path = "crates/taplo" }

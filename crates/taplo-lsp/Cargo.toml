@@ -1,5 +1,6 @@
 [package]
 name         = "taplo-lsp"
+publish      = ["strict"]
 description  = "Language server for Taplo"
 version      = { workspace = true }
 rust-version = { workspace = true }

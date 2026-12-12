@@ -1,5 +1,6 @@
 [package]
 name         = "taplo"
+publish      = ["strict"]
 description  = "A TOML parser, analyzer and formatter library"
 version      = { workspace = true }
 rust-version = { workspace = true }

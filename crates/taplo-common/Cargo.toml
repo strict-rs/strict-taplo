@@ -1,5 +1,6 @@
 [package]
 name         = "taplo-common"
+publish      = ["strict"]
 description  = "Shared code for taplo utilities."
 version      = { workspace = true }
 rust-version = { workspace = true }

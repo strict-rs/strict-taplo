@@ -1,5 +1,6 @@
 [package]
 name         = "taplo-cli"
+publish      = ["strict"]
 description  = "A CLI for Taplo TOML toolkit"
 version      = { workspace = true }
 categories   = ["development-tools", "command-line-utilities"]
