@@ -8,7 +8,7 @@
 - Target filename directories inside the materialized guidance-source repository choose reusable outputs: `<guidance-source-repo>/<fragments-root>/AGENTS.md/*.md` contributes root guidance, `<guidance-source-repo>/<fragments-root>/crates/AGENTS.md/*.md` contributes members-directory guidance, and `<guidance-source-repo>/<fragments-root>/stask/AGENTS.md/*.md` contributes local-extension guidance. A consuming repository is not expected to contain a reusable `fragments/` directory.
 - Reusable files inside `<guidance-source-repo>/<fragments-root>/<target-file>/**` use `<order>-<name>.md`. Target-local files inside `<consumer-repo>/docs/fragments/<target-file>/**` use `o<order>-<name>.md` for the dynamic tail or `s<slot>-o<order>-<name>.md` for explicit insertion after a reusable slot.
 - Author target-local overlays against the composed output. Do not repeat reusable policy, ecosystem ownership, workflow rules, or cross-repository architecture in `<consumer-repo>/docs/fragments/**`.
-- Edit the owning input in either `<guidance-source-repo>/<fragments-root>/**` or `<consumer-repo>/docs/fragments/**`, then regenerate in the consumer. Never hand-edit generated `AGENTS.md`, `README.md`, nested generated Markdown, or their `CLAUDE.md` companions.
+- Edit the owning input in either `<guidance-source-repo>/<fragments-root>/**` or `<consumer-repo>/docs/fragments/**`, then regenerate in the consumer. Never hand-edit generated `AGENTS.md`, `README.md`, or nested generated Markdown.
 - Standard `just` recipes are thin dispatchers to the installed `template` executable. Only repository-specific `just x <name>` extensions compile the local guarded `stask`.
 - Lint, panic-free, coverage, mutation, generated-output, and ownership rules are design constraints. Do not weaken them or invent coverage-only scaffolding to clear a gate.
 
@@ -41,7 +41,7 @@ Reusable behavior belongs to the crate that owns its domain:
 - `template-schema-engine` owns interpretation, validation, compatibility, planning, migration, and artifact reconciliation.
 - `agentic-plugin` owns marketplace JSON and discovery-link mechanics; `template-docs-engine` owns Markdown discovery, migration, rendering, and generation.
 - `template-cargo` owns ordinary Rust/Cargo developer workflows against already-converged files; `template-repo-analyzer` owns read-only facts and reports.
-- `template-update` owns update phase ordering and failure propagation; `template-cli` owns installed parsing, standard composition, and user-facing reporting.
+- `template-lifecycle` owns update phase ordering and failure propagation; `template-cli` owns installed parsing, standard composition, and user-facing reporting.
 - `template-stask` owns only controlled registration and guarded execution of repository-specific `x` extensions.
 - `rust-template` owns concrete Rust template policy and recipes. `<guidance-source-repo>/<fragments-root>/**` owns reusable Rust guidance content (for the standard source, `agents-md-rs/fragments/**`), while `<consumer-repo>/docs/fragments/**` owns only that repository's maintainer overlays.
 
@@ -167,12 +167,12 @@ Some gaps are irreducible without one of the above: `matches!` / `if let` on non
 
 Run the repository's real workflows and report their fallout. Do not substitute weaker check-only commands or redesign around a dirty worktree.
 
-- `just gen-md` resolves the configured guidance branch, reads reusable content from `<guidance-source-repo>/<fragments-root>/**`, combines it with `<consumer-repo>/docs/fragments/**`, renders every target before writing, updates only changed files, and reconciles each generated `AGENTS.md` companion as exact `@./AGENTS.md` content.
+- `just gen-md` resolves the configured guidance branch, reads reusable content from `<guidance-source-repo>/<fragments-root>/**`, combines it with `<consumer-repo>/docs/fragments/**`, renders every target before writing, and updates only changed files.
 - Edit reusable guidance only in `<guidance-source-repo>/<fragments-root>/**` (for the standard source, `agents-md-rs/fragments/**`); edit repository-specific maintainer guidance only in `<consumer-repo>/docs/fragments/**`. Never move local names or policies into the reusable package.
 - `just gen-lint-template` rewrites generated lint references from the live toolchain.
-- Coverage and code-quality workflows may refresh ignored reports under `cov/`; badge and pre-commit workflows may refresh committed files under `badges/`. Treat `cov/` as transient diagnostics, never stage it, and regenerate the complete badge set instead of selectively patching SVGs.
+- Coverage and code-quality workflows may refresh ignored reports under `cov/`. Keep those reports out of Git. Use coverage or `just badges` to regenerate the complete badge set under `badges/` instead of selectively patching SVGs.
 - `just snap-update` may rewrite committed snapshots; compiler-diagnostic overwrite modes may rewrite adjacent diagnostic snapshots. Review generated changes as workflow output.
-- The pre-commit workflow runs CI, the documentation supplement, and badges/metrics before staging the union of changed artifacts exactly once.
+- Run verification explicitly before committing. `template precommit` generates guidance when enabled and stages the files it changes together with changed Template badges in one Git operation. The hook skips staging when nothing changed. It neither repeats verification nor regenerates badges, and it needs no local coverage reports.
 - Preserve unrelated user changes and report command fallout plainly; never hand-edit generated outputs to suppress diagnostics or retain obsolete product names.
 
 ## Commit & Pull Request Guidelines

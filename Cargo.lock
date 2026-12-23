@@ -2791,7 +2791,7 @@ dependencies = [
 
 [[package]]
 name = "taplo"
-version = "0.16.0"
+version = "0.16.1"
 dependencies = [
  "criterion",
  "globset",
@@ -2811,7 +2811,7 @@ dependencies = [
 
 [[package]]
 name = "taplo-cli"
-version = "0.16.0"
+version = "0.16.1"
 dependencies = [
  "anstyle",
  "async-ctrlc",
@@ -2841,7 +2841,7 @@ dependencies = [
 
 [[package]]
 name = "taplo-common"
-version = "0.16.0"
+version = "0.16.1"
 dependencies = [
  "futures",
  "glob",
@@ -2874,7 +2874,7 @@ dependencies = [
 
 [[package]]
 name = "taplo-lsp"
-version = "0.16.0"
+version = "0.16.1"
 dependencies = [
  "figment",
  "futures",
@@ -2900,7 +2900,7 @@ dependencies = [
 
 [[package]]
 name = "taplo-lsp-async"
-version = "0.16.0"
+version = "0.16.1"
 dependencies = [
  "futures",
  "getrandom 0.4.4",
@@ -2918,7 +2918,7 @@ dependencies = [
 
 [[package]]
 name = "taplo-test-support"
-version = "0.16.0"
+version = "0.16.1"
 dependencies = [
  "futures",
  "parking_lot 0.13.1",
@@ -2929,7 +2929,7 @@ dependencies = [
 
 [[package]]
 name = "taplo-wasm"
-version = "0.16.0"
+version = "0.16.1"
 dependencies = [
  "clap",
  "console_error_panic_hook",

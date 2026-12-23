@@ -5,7 +5,7 @@ resolver = "3"
 [workspace.package]
 authors      = ["tamasfe", "Takumi"]
 edition = "2024"
-version = "0.16.0"
+version = "0.16.1"
 publish = false
 license      = "MIT"
 license-file = "LICENSE"
@@ -13,11 +13,11 @@ rust-version = "1.100"
 repository   = "https://github.com/strict-rs/strict-taplo"
 
 [workspace.dependencies]
-taplo-lsp-async = { version = "0.16.0", registry = "strict", path = "crates/taplo-lsp-async", default-features = false }
-taplo        = { version = "0.16.0", path = "crates/taplo", registry = "strict", default-features = false }
-taplo-cli      = { version = "0.16.0", registry = "strict", path = "crates/taplo-cli", default-features = false }
-taplo-common = { version = "0.16.0", registry = "strict", path = "crates/taplo-common", default-features = false }
-taplo-lsp    = { version = "0.16.0", registry = "strict", path = "crates/taplo-lsp", default-features = false }
+taplo-lsp-async = { version = "0.16.1", registry = "strict", path = "crates/taplo-lsp-async", default-features = false }
+taplo        = { version = "0.16.1", path = "crates/taplo", registry = "strict", default-features = false }
+taplo-cli      = { version = "0.16.1", registry = "strict", path = "crates/taplo-cli", default-features = false }
+taplo-common = { version = "0.16.1", registry = "strict", path = "crates/taplo-common", default-features = false }
+taplo-lsp    = { version = "0.16.1", registry = "strict", path = "crates/taplo-lsp", default-features = false }
 taplo-test-support = { path = "crates/taplo-test-support" }
 
 clap               = { version = "4.6.10", default-features = false, features = ["std"] }

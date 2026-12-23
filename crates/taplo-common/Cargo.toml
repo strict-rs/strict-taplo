@@ -6,7 +6,7 @@ version      = { workspace = true }
 rust-version = { workspace = true }
 categories   = ["config", "development-tools"]
 keywords     = ["toml", "configuration", "schema", "formatter", "language-server"]
-readme       = "../../README.md"
+readme       = "README.md"
 authors      = { workspace = true }
 edition = { workspace = true }
 license      = { workspace = true }

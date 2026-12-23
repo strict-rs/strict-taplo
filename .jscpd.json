@@ -26,6 +26,6 @@
   "minTokens": 50,
   "no-tips": true,
   "ignorePattern": [
-    "(?m)^\\s*use\\s+[^;]+;"
+    "(?m)^[ \\t]*(?:#\\[cfg\\([^\\]]*\\)\\]\\s*)*use\\s+[^;]+;"
   ]
 }

@@ -19,7 +19,7 @@ The local `stask` is the consumer-compiled repository-specific extension seam be
 Local extension code composes `template-core` and `template-stask`; it does not fork shared workflow behavior.
 
 - Put repository-specific automation behind `just x <name>` and keep its parser, enum variant, and handler local.
-- Do not depend on `template-cli`, `template-cargo`, `template-docs-engine`, `template-schema-engine`, `template-update`, or compile-time guidance content from the local extension crate.
+- Do not depend on `template-cli`, `template-cargo`, `template-docs-engine`, `template-schema-engine`, `template-lifecycle`, or compile-time guidance content from the local extension crate.
 - Test reusable behavior beside its owning implementation; local tests cover only extension composition and dispatch.
 
 ## Adding or Changing Automation
@@ -67,7 +67,7 @@ Local tests retain native command sets, registration errors, parse reports, and 
 - malformed arguments and unknown extensions;
 - duplicate-name and installed-surface rejection before execution;
 - `--from` rebasing and passthrough splitting;
-- guarded invocation with and without `XTASK_VIA_JUST=1` or `CI`;
+- guarded invocation with and without `STASK_VIA_JUST=1` or `CI`;
 - process, filesystem, and output observations for both success and failure.
 
 Use `template_core::testing` recording capabilities for reusable runner observations. Do not mirror standard command tests here, add source-text assertions, or introduce filler branches for coverage.
@@ -82,4 +82,3 @@ Expose only the local composition function and extension types required by the b
 - Do not hand-edit generated Markdown or generated policy references; update their source inputs and run the owning installed workflow.
 - Keep local production dependencies limited to `template-core` and `template-stask` unless a repository-specific extension has a genuine additional domain dependency.
 - Add reusable dependencies to the owning shared crate, not the consumer extension adapter.
-- Preserve the local `CLAUDE.md` companion as the exact `@./AGENTS.md` bridge when generated guidance manages this target.
