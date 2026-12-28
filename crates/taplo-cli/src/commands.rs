@@ -1005,13 +1005,13 @@ mod tests {
         && actual.4.as_ref().is_ok_and(|cached| Arc::ptr_eq(config, cached) && cached.is_included(Path::new("/workspace/configured/value.toml")) && !cached.is_included(Path::new("/workspace/replacement/value.toml"))))
         && actual.2 == [PathBuf::from("/workspace")] && actual.5 == actual.2
         && actual.3.as_ref().is_some_and(|files| files.0.as_ref().is_ok_and(|paths| paths == &[PathBuf::from("/workspace/configured/value.toml")]) && matches!(&files.1, Err(CliError::Glob { pattern, .. }) if pattern == "/workspace/["))
-        && actual.6.as_slice().first_chunk::<4>().is_some_and(|failures| {
-          let [ref toml, ref utf8, ref read, ref cwd] = *failures;
+        && {
+          let [ref toml, ref utf8, ref read, ref cwd] = actual.6;
           matches!(&toml.2, Some(Err(CliError::ConfigDecode { path, .. })) if path == Path::new("/config/invalid.toml"))
             && matches!(&utf8.2, Some(Err(CliError::Utf8(_))))
             && matches!(&read.2, Some(Err(CliError::Environment(EnvironmentError::Io { operation: "read_file", source, .. }))) if source.kind() == ErrorKind::PermissionDenied)
             && matches!(&cwd.2, Some(Err(CliError::Failure(CliFailure::WorkingDirectoryRequired))))
-        }))
+        })
     }).map(drop).map_err(Box::new)
   }
 
@@ -1443,10 +1443,16 @@ array = [1, "two"]
             [
               ("/string/type", "string"),
               ("/integer/value", "7"),
+              ("/float/value", "1.5"),
+              ("/boolean/value", "true"),
               ("/offset/type", "datetime"),
+              ("/offset/value", "1979-05-27T07:32:00Z"),
               ("/local_datetime/type", "datetime-local"),
+              ("/local_datetime/value", "1979-05-27T07:32:00"),
               ("/local_date/type", "date-local"),
+              ("/local_date/value", "1979-05-27"),
               ("/local_time/type", "time-local"),
+              ("/local_time/value", "07:32:00"),
               ("/array/1/value", "two"),
             ]
             .iter()

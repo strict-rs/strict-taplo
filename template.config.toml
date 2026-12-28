@@ -4,110 +4,110 @@ schema-version = "0.4.0"
 id = "rust-template"
 
 [template.source]
-kind = "git"
-url = "https://github.com/takumi-earth/rust-template.git"
+kind   = "git"
+url    = "https://github.com/takumi-earth/rust-template.git"
 branch = "main"
 
 [ecosystems]
 
 [ecosystems.cargo.layout]
-kind = "members-dir"
+kind        = "members-dir"
 members-dir = "crates"
 
 [update.opt-outs]
-files = [".github/workflows/ci.yml"]
+files    = [".github/workflows/ci.yml"]
 defaults = []
-keys = []
+keys     = []
 elements = []
 
 [guidance]
 
 [guidance.source]
-kind = "git"
-url = "https://github.com/earthlings-dev/agents-md-rs.git"
-branch = "main"
+kind           = "git"
+url            = "https://github.com/earthlings-dev/agents-md-rs.git"
+branch         = "main"
 fragments-root = "fragments"
 
 [managed-children]
 preserve-unknown = true
 
 [[managed-children.repositories]]
-id = "agent-plugin.rust-template-core"
-path = ".agents/plugins/rust-template-core"
-url = "https://github.com/earthlings-dev/agentic-plugin-rust-template.git"
+id     = "agent-plugin.rust-template-core"
+path   = ".agents/plugins/rust-template-core"
+url    = "https://github.com/earthlings-dev/agentic-plugin-rust-template.git"
 branch = "main"
 
 [[managed-children.repositories]]
-id = "agent-plugin.strict-adoption"
-path = ".agents/plugins/strict-adoption"
-url = "https://github.com/earthlings-dev/agentic-plugin-strict-adoption.git"
+id     = "agent-plugin.strict-adoption"
+path   = ".agents/plugins/strict-adoption"
+url    = "https://github.com/earthlings-dev/agentic-plugin-strict-adoption.git"
 branch = "main"
 
 [gates]
-format = ["rustfmt.toml"]
-lint = ["Cargo.toml", "clippy.toml"]
-audit = ["deny.toml"]
+format       = ["rustfmt.toml"]
+lint         = ["Cargo.toml", "clippy.toml"]
+audit        = ["deny.toml"]
 code-quality = ["dupes.toml", ".jscpd.json"]
-toolchain = ["rust-toolchain.toml"]
-github = [".github/dependabot.yml", ".github/workflows/ci.yml", ".github/workflows/scheduled.yml"]
-automation = ["justfile"]
-guidance = ["AGENTS.md", "README.md", "crates/AGENTS.md", "stask/AGENTS.md"]
-repository = [".gitattributes", ".gitmodules", "LICENSE"]
+toolchain    = ["rust-toolchain.toml"]
+github       = [".github/dependabot.yml", ".github/workflows/ci.yml", ".github/workflows/scheduled.yml"]
+automation   = ["justfile"]
+guidance     = ["AGENTS.md", "README.md", "crates/AGENTS.md", "stask/AGENTS.md"]
+repository   = [".gitattributes", ".gitmodules", "LICENSE"]
 
 [[gates.rules]]
-id = "coverage-contract"
+id       = "coverage-contract"
 when-any = ["glob:badges/**"]
-command = "just coverage --per-file"
-reason = "changed generated coverage badges"
-fallout = ["Coverage workflows may refresh reports under `cov/` and the full badge set under `badges/`."]
+command  = "just coverage --per-file"
+reason   = "changed generated coverage badges"
+fallout  = ["Coverage workflows may refresh reports under `cov/` and the full badge set under `badges/`."]
 
 [[gates.rules]]
-id = "feature-matrix"
+id       = "feature-matrix"
 when-any = ["path:Cargo.toml", "path:Cargo.lock", "glob:**/Cargo.toml"]
-command = "just hack"
-reason = "changed feature declarations or workspace dependency wiring"
+command  = "just hack"
+reason   = "changed feature declarations or workspace dependency wiring"
 
 [[gates.rules]]
-id = "tests-or-behavior"
+id       = "tests-or-behavior"
 when-any = ["glob:**/*.rs", "glob:**/tests/**", "glob:**/*.snap", "glob:**/*.stderr"]
-command = "just mutants"
-reason = "changed tests or behavior where missed assertions are plausible"
+command  = "just mutants"
+reason   = "changed tests or behavior where missed assertions are plausible"
 
 [[gates.rules]]
-id = "guidance"
+id       = "guidance"
 when-any = ["glob:fragments/**", "glob:docs/fragments/**", "path:AGENTS.md", "glob:**/AGENTS.md", "path:README.md", "glob:**/README.md", "path:CLAUDE.md"]
-command = "just gen-md"
-reason = "changed generated-doc fragments or generated doc targets"
-fallout = ["Generated Markdown docs may be rewritten."]
+command  = "just gen-md"
+reason   = "changed generated-doc fragments or generated doc targets"
+fallout  = ["Generated Markdown docs may be rewritten."]
 
 [[gates.rules]]
-id = "plugins"
+id       = "plugins"
 when-any = ["glob:.agents/plugins/**", "path:.gitmodules", "path:.agents/plugins/marketplace.json"]
-command = "skills-ref validate .agents/plugins/rust-template-core/skills/*"
-reason = "changed bundled agent skills or repo marketplace entries"
+command  = "skills-ref validate .agents/plugins/rust-template-core/skills/*"
+reason   = "changed bundled agent skills or repo marketplace entries"
 
 [[gates.rules]]
-id = "shared-workflow"
-when-any = ["glob:stask/**", "glob:.github/workflows/**", "path:justfile", "path:clippy.toml", "path:rustfmt.toml", "path:deny.toml", "path:dupes.toml", "path:.jscpd.json", "path:rust-toolchain.toml", "path:template-lint.toml", "path:template-clippy.toml"]
-command = "just ci"
-reason = "changed shared workflow, policy, or stask automation"
+id        = "shared-workflow"
+when-any  = ["glob:stask/**", "glob:.github/workflows/**", "path:justfile", "path:clippy.toml", "path:rustfmt.toml", "path:deny.toml", "path:dupes.toml", "path:.jscpd.json", "path:rust-toolchain.toml", "path:template-lint.toml", "path:template-clippy.toml"]
+command   = "just ci"
+reason    = "changed shared workflow, policy, or stask automation"
 exclusive = true
-fallout = ["`just ci`, `just cq`, any coverage workflow, or the pre-commit hook may refresh transient reports under `cov/` and committed `badges/`."]
+fallout   = ["`just ci`, `just cq`, any coverage workflow, or the pre-commit hook may refresh transient reports under `cov/` and committed `badges/`."]
 
 [[gates.rules]]
-id = "rust-code"
+id       = "rust-code"
 when-any = ["glob:**/*.rs", "path:Cargo.lock", "glob:**/Cargo.toml"]
-command = "just fmt && just lint && just test-all"
-reason = "changed Rust code or workspace manifests"
+command  = "just fmt && just lint && just test-all"
+reason   = "changed Rust code or workspace manifests"
 
 [[agent-plugins.plugins]]
-id = "rust-template-core"
-path = ".agents/plugins/rust-template-core"
+id     = "rust-template-core"
+path   = ".agents/plugins/rust-template-core"
 source = { kind = "git", url = "https://github.com/earthlings-dev/agentic-plugin-rust-template.git", branch = "main" }
 
 [[agent-plugins.plugins]]
-id = "strict-adoption"
-path = ".agents/plugins/strict-adoption"
+id     = "strict-adoption"
+path   = ".agents/plugins/strict-adoption"
 source = { kind = "git", url = "https://github.com/earthlings-dev/agentic-plugin-strict-adoption.git", branch = "main" }
 
 # strict-taplo retains a repository-specific extension seam while standard workflows use the installed template binary
@@ -116,7 +116,7 @@ selector = { surface = "recipe", file = "justfile", name = "x" }
 behavior = "preserve-native"
 
 [repository]
-stage = "strict"
+stage                 = "strict"
 dependency-resolution = "registry"
 
 [interaction]

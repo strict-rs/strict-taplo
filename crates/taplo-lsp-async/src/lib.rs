@@ -1243,6 +1243,7 @@ mod tests {
   use std::future::Future;
   use std::io;
   use std::pin::Pin;
+  use std::pin::pin;
   use std::rc::Rc;
   use std::sync::Arc;
   use std::sync::atomic::AtomicBool;
@@ -2143,7 +2144,7 @@ mod tests {
         barrier:  barrier.clone(),
         revision: second_revision,
       };
-      let mut wait = Box::pin(barrier.wait_for(second_revision));
+      let mut wait = pin!(barrier.wait_for(second_revision));
       let waker = noop_waker();
       let mut context = Context::from_waker(&waker);
       polls.push(Future::poll(wait.as_mut(), &mut context));
@@ -2176,7 +2177,7 @@ mod tests {
         barrier: barrier.clone(),
         revision,
       };
-      let mut wait = Box::pin(barrier.wait_for(revision));
+      let mut wait = pin!(barrier.wait_for(revision));
       polls.push(Future::poll(wait.as_mut(), &mut first_context));
       polls.push(Future::poll(wait.as_mut(), &mut second_context));
       waiter_counts.push(barrier.state.with_state(|state| state.waiters.len()));

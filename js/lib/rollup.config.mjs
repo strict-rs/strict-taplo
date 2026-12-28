@@ -22,7 +22,6 @@ export default {
       debug: process.env["RELEASE"] !== "true",
       nodejs: true,
       inlineWasm: true,
-      cargoArgs: ["--frozen"],
       verbose: process.env["VERBOSE"] === "true",
     }),
     commonjs(),

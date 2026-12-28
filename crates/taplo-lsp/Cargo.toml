@@ -1,13 +1,14 @@
 [package]
 name         = "taplo-lsp"
-publish      = ["strict"]
+publish      = { workspace = true }
 description  = "Language server for Taplo"
+include      = ["/src/**", "/README.md", "/CHANGELOG.md"]
 version      = { workspace = true }
 rust-version = { workspace = true }
 categories   = ["development-tools", "text-editors"]
 keywords     = ["toml", "language-server", "lsp", "formatter", "linter"]
 authors      = { workspace = true }
-edition = { workspace = true }
+edition      = { workspace = true }
 license      = { workspace = true }
 repository   = { workspace = true }
 
@@ -24,8 +25,8 @@ rustls-tls = ["taplo-common/rustls-tls"]
 
 [dependencies]
 taplo-lsp-async = { workspace = true }
-taplo          = { workspace = true, features = ["serde"] }
-taplo-common   = { workspace = true, features = ["schema", "reqwest"] }
+taplo           = { workspace = true, features = ["serde"] }
+taplo-common    = { workspace = true, features = ["schema", "reqwest"] }
 
 figment     = { workspace = true, features = ["json"] }
 itertools   = { workspace = true }
@@ -41,11 +42,11 @@ tracing     = { workspace = true }
 url         = { workspace = true, features = ["serde"] }
 
 [dev-dependencies]
-futures = { workspace = true }
-time = { workspace = true, features = ["formatting", "parsing"] }
+futures             = { workspace = true }
+time                = { workspace = true, features = ["formatting", "parsing"] }
 strict-test-support = { workspace = true }
-taplo-test-support = { workspace = true }
-tokio = { workspace = true, features = ["rt", "sync"] }
+taplo-test-support  = { workspace = true }
+tokio               = { workspace = true, features = ["rt", "sync"] }
 
 [package.metadata.auto-tag]
 enabled = true

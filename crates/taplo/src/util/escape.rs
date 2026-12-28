@@ -20,8 +20,10 @@ use thiserror::Error;
 /// \n         - linefeed        (U+000A)
 /// \f         - form feed       (U+000C)
 /// \r         - carriage return (U+000D)
+/// \e         - escape          (U+001B)
 /// \"         - quote           (U+0022)
 /// \\         - backslash       (U+005C)
+/// \xXX       - unicode         (U+00XX)
 /// \uXXXX     - unicode         (U+XXXX)
 /// \UXXXXXXXX - unicode         (U+XXXXXXXX)
 #[derive(Logos, Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -35,8 +37,12 @@ enum Escape {
   Tab,
 
   /// Escaped physical newline and surrounding whitespace.
-  #[regex(r#"(\\\n[ \t]*)|(\\\r\n[ \t]*)"#)]
+  #[regex(r"\\[ \t]*\r?\n(?:[ \t]|\r?\n)*")]
   Newline,
+
+  /// Escape control character.
+  #[token(r"\e")]
+  Esc,
 
   /// Line-feed escape.
   #[token(r#"\n"#)]
@@ -58,14 +64,16 @@ enum Escape {
   #[token(r#"\\"#)]
   Backslash,
 
+  /// Two-digit hexadecimal escape. Match malformed separators for typed diagnostics.
+  #[regex(r"\\x[0-9A-Fa-f_]{2}")]
+  Hex,
+
   /// Four-digit Unicode escape.
-  // Same thing repeated 4 times, but the {n} repetition syntax is not supported by Logos.
-  #[regex(r#"\\u[0-9A-Fa-f_][0-9A-Fa-f_][0-9A-Fa-f_][0-9A-Fa-f_]"#)]
+  #[regex(r"\\u[0-9A-Fa-f_]{4}")]
   Unicode,
 
   /// Eight-digit Unicode escape.
-  // Same thing repeated 8 times, but the {n} repetition syntax is not supported by Logos.
-  #[regex(r#"\\U[0-9A-Fa-f_][0-9A-Fa-f_][0-9A-Fa-f_][0-9A-Fa-f_][0-9A-Fa-f_][0-9A-Fa-f_][0-9A-Fa-f_][0-9A-Fa-f_]"#)]
+  #[regex(r"\\U[0-9A-Fa-f_]{8}")]
   UnicodeLarge,
 
   /// Backslash followed by an unsupported escape character.
@@ -76,7 +84,7 @@ enum Escape {
 }
 
 /// Category of a TOML basic-string escape failure.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum EscapeErrorKind {
   /// The escape name is not part of TOML's supported vocabulary.
   UnknownSequence,
@@ -111,7 +119,7 @@ impl Display for EscapeErrorKind {
 }
 
 /// Typed TOML basic-string escape failure.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Error)]
 #[error("{kind} at byte offset {offset}")]
 pub struct EscapeError {
   /// Byte offset within the decoded string body.
@@ -168,6 +176,30 @@ fn hexadecimal_digit(nibble: u32) -> char {
   char::from_digit(nibble, 16).map_or('0', |digit| digit.to_ascii_uppercase())
 }
 
+/// Decode a recognized escape once for validation and rendering. A continuation emits no scalar.
+fn decode_escape(escape: Escape, text: &str, offset: usize) -> Result<Option<char>, EscapeError> {
+  Ok(Some(match escape {
+    Escape::Backspace => '\u{0008}',
+    Escape::Tab => '\t',
+    Escape::LineFeed => '\n',
+    Escape::FormFeed => '\u{000C}',
+    Escape::CarriageReturn => '\r',
+    Escape::Esc => '\u{001B}',
+    Escape::Quote => '"',
+    Escape::Backslash => '\\',
+    Escape::Newline => return Ok(None),
+    Escape::Hex => decode_unicode::<2>(text.strip_prefix(r"\x"), offset)?,
+    Escape::Unicode => decode_unicode::<4>(text.strip_prefix(r"\u"), offset)?,
+    Escape::UnicodeLarge => decode_unicode::<8>(text.strip_prefix(r"\U"), offset)?,
+    Escape::Unknown => {
+      return Err(EscapeError {
+        offset,
+        kind: EscapeErrorKind::UnknownSequence,
+      });
+    }
+  }))
+}
+
 /// Decode every supported TOML basic-string escape sequence.
 ///
 /// # Errors
@@ -190,24 +222,8 @@ pub fn unescape(source: &str) -> Result<String, EscapeError> {
       new_s.push_str(lexer.slice());
       continue;
     };
-    match escape {
-      Escape::Backspace => new_s.push('\u{0008}'),
-      Escape::Tab => new_s.push('\u{0009}'),
-      Escape::LineFeed => new_s.push('\u{000A}'),
-      Escape::FormFeed => new_s.push('\u{000C}'),
-      Escape::CarriageReturn => new_s.push('\u{000D}'),
-      Escape::Quote => new_s.push('\u{0022}'),
-      Escape::Backslash => new_s.push('\u{005C}'),
-      Escape::Newline => {}
-      Escape::Unicode | Escape::UnicodeLarge => {
-        new_s.push(decode_unicode(lexer.slice(), lexer.span().start)?);
-      }
-      Escape::Unknown => {
-        return Err(EscapeError {
-          offset: lexer.span().start,
-          kind:   EscapeErrorKind::UnknownSequence,
-        });
-      }
+    if let Some(character) = decode_escape(escape, lexer.slice(), lexer.span().start)? {
+      new_s.push(character);
     }
   }
 
@@ -220,6 +236,10 @@ pub fn unescape(source: &str) -> Result<String, EscapeError> {
 /// # Errors
 ///
 /// Returns every typed invalid escape in source order.
+#[allow(
+  clippy::single_call_fn,
+  reason = "The public validator collects every failure without allocating the decoded string or stopping at the first error."
+)]
 pub fn check_escape(source: &str) -> Result<(), Vec<EscapeError>> {
   let mut lexer: Lexer<'_, Escape> = Lexer::new(source);
   let mut invalid = Vec::new();
@@ -235,24 +255,8 @@ pub fn check_escape(source: &str) -> Result<(), Vec<EscapeError>> {
       }
       continue;
     };
-    match escape {
-      Escape::Backspace
-      | Escape::Tab
-      | Escape::LineFeed
-      | Escape::FormFeed
-      | Escape::CarriageReturn
-      | Escape::Quote
-      | Escape::Backslash
-      | Escape::Newline => {}
-      Escape::Unicode | Escape::UnicodeLarge => {
-        if let Err(error) = decode_unicode(lexer.slice(), lexer.span().start) {
-          invalid.push(error);
-        }
-      }
-      Escape::Unknown => invalid.push(EscapeError {
-        offset: lexer.span().start,
-        kind:   EscapeErrorKind::UnknownSequence,
-      }),
+    if let Err(error) = decode_escape(escape, lexer.slice(), lexer.span().start) {
+      invalid.push(error);
     }
   }
 
@@ -260,14 +264,11 @@ pub fn check_escape(source: &str) -> Result<(), Vec<EscapeError>> {
 }
 
 /// Decode the Unicode payload of one lexer-proven escape token.
-fn decode_unicode(token: &str, offset: usize) -> Result<char, EscapeError> {
-  let digits = token
-    .strip_prefix("\\u")
-    .or_else(|| token.strip_prefix("\\U"))
-    .ok_or(EscapeError {
-      offset,
-      kind: EscapeErrorKind::InvalidTokenBoundary,
-    })?;
+fn decode_unicode<const WIDTH: usize>(payload: Option<&str>, offset: usize) -> Result<char, EscapeError> {
+  let digits = payload.filter(|spelling| spelling.len() == WIDTH).ok_or(EscapeError {
+    offset,
+    kind: EscapeErrorKind::InvalidTokenBoundary,
+  })?;
   let code_point = u32::from_str_radix(digits, 16).map_err(|_parse_error| EscapeError {
     offset,
     kind: EscapeErrorKind::InvalidUnicodeDigits,
@@ -283,15 +284,17 @@ fn decode_unicode(token: &str, offset: usize) -> Result<char, EscapeError> {
 mod tests {
   use core::fmt::Debug;
 
+  use logos::Logos as _;
   use strict_test_support::ComparisonFailure;
   use strict_test_support::PredicateFailure;
   use strict_test_support::ensure_eq;
   use strict_test_support::ensure_that;
 
+  use super::Escape;
   use super::EscapeError;
   use super::EscapeErrorKind;
   use super::check_escape;
-  use super::decode_unicode;
+  use super::decode_escape;
   use super::escape;
   use super::unescape;
 
@@ -334,16 +337,46 @@ mod tests {
       [
         unescape("left\\\n \t right"),
         unescape("left\\\r\n\t  right"),
+        unescape("left\\  \t\r\n  \n\t\r\n right"),
         unescape("left  right"),
         unescape(r"left\n  right"),
       ],
       [
         Ok(String::from("leftright")),
         Ok(String::from("leftright")),
+        Ok(String::from("leftright")),
         Ok(String::from("left  right")),
         Ok(String::from("left\n  right")),
       ],
       "physical continuations must elide indentation while ordinary spaces and escaped newlines remain",
+    )
+    .map(drop)
+    .map_err(Box::new)
+  }
+
+  /// Hex escapes encode independent Unicode scalars, even when their values exceed ASCII.
+  #[test]
+  fn decode_short_escapes_and_reject_incomplete_digits() -> Result<(), impl Debug> {
+    let encoded = r"\e\x00\x7F\x80\xC3\xA9\xff";
+    let malformed = [(r"\x", 0), (r"\xA", 0), (r"\xAB\xGG", 4), (r"\ ", 0)];
+    ensure_eq(
+      (
+        unescape(encoded),
+        check_escape(encoded),
+        malformed.map(|(text, _)| (unescape(text), check_escape(text))),
+      ),
+      (
+        Ok(String::from("\u{1B}\0\u{7f}\u{80}\u{c3}\u{a9}\u{ff}")),
+        Ok(()),
+        malformed.map(|(_, offset)| {
+          let error = EscapeError {
+            offset,
+            kind: EscapeErrorKind::UnknownSequence,
+          };
+          (Err(error), Err(vec![error]))
+        }),
+      ),
+      "decoding and validation agree on each strict escape and retain the first invalid offset",
     )
     .map(drop)
     .map_err(Box::new)
@@ -381,11 +414,39 @@ mod tests {
     .map_err(Box::new)
   }
 
+  /// Equal scalars retain their lexical forms until the decoder consumes them.
+  #[test]
+  fn numeric_escape_widths_are_distinct() -> Result<(), impl Debug> {
+    let source = r"\x41\u0041\U00000041";
+    let tokens = Escape::lexer(source).spanned().collect::<Vec<_>>();
+    ensure_eq(
+      (tokens, unescape(source), decode_escape(Escape::Hex, r"\u0041", 7)),
+      (
+        vec![
+          (Ok(Escape::Hex), 0..4),
+          (Ok(Escape::Unicode), 4..10),
+          (Ok(Escape::UnicodeLarge), 10..20),
+        ],
+        Ok(String::from("AAA")),
+        Err(EscapeError {
+          offset: 7,
+          kind:   EscapeErrorKind::InvalidTokenBoundary,
+        }),
+      ),
+      "the lexer selects the numeric form and the decoder rejects a mismatched prefix",
+    )
+    .map(drop)
+    .map_err(Box::new)
+  }
+
   /// Keep malformed digits, non-scalar Unicode, and token-boundary failures distinct.
   #[test]
   fn distinguishes_invalid_unicode_failures() -> Result<(), impl Debug> {
     ensure_that(
-      ([unescape("\\u____"), unescape("\\uD800")], decode_unicode("00E9", 7)),
+      (
+        [unescape("\\u____"), unescape("\\uD800")],
+        decode_escape(Escape::Unicode, "00E9", 7),
+      ),
       "Unicode failures must distinguish invalid digits, scalars, and supplied token boundaries",
       |observed| {
         observed.0

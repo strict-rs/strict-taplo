@@ -16,11 +16,12 @@ pub use logos::BumpError;
 use rowan::BuildError;
 use rowan::CursorError;
 use rowan::GreenNode;
-use rowan::GreenNodeBuilder;
 use rowan::TextRange;
 use rowan::TextSize;
+use rowan::strict::GreenNodeBuilder;
 
 use crate::dom;
+use crate::dom::node::StrRepr;
 use crate::syntax::SyntaxKind;
 use crate::syntax::SyntaxLexer;
 use crate::syntax::SyntaxNode;
@@ -65,13 +66,24 @@ use crate::util::check_escape;
 use crate::util::validate_characters;
 
 /// A recoverable syntax diagnostic produced while parsing.
-#[derive(Debug, Clone, Eq, PartialEq, Hash)]
+#[derive(Debug, Clone, Copy, Eq, PartialEq, Hash)]
 pub struct Diagnostic {
   /// The source span associated with the diagnostic.
   range: TextRange,
 
-  /// Human-readable diagnostic message.
-  message: String,
+  /// Retain the token's role and the original escape failure until presentation.
+  problem: SyntaxProblem,
+}
+
+/// Recoverable grammar and token failures with their original context.
+#[derive(Debug, Clone, Copy, Eq, PartialEq, Hash)]
+enum SyntaxProblem {
+  /// A grammar expectation at the current range.
+  Grammar(&'static str),
+  /// A forbidden physical character in a comment, key, or value.
+  Character(CharacterPolicy),
+  /// An invalid escape, including the byte offset within the original token.
+  Escape(StrRepr, EscapeError),
 }
 
 impl Diagnostic {
@@ -87,8 +99,16 @@ impl Diagnostic {
 
   /// Human-readable diagnostic message.
   #[must_use]
-  pub fn message(&self) -> &str {
-    &self.message
+  pub const fn message(&self) -> &str {
+    match self.problem {
+      SyntaxProblem::Grammar(message) => message,
+      SyntaxProblem::Character(CharacterPolicy::Comment) => "invalid character in comment",
+      SyntaxProblem::Character(CharacterPolicy::String(StrRepr::Literal)) => "invalid control character in string literal",
+      SyntaxProblem::Character(CharacterPolicy::String(StrRepr::Basic | StrRepr::MultiLine | StrRepr::MultiLineLiteral)) => {
+        "invalid character in string"
+      }
+      SyntaxProblem::Escape(..) => "invalid escape sequence",
+    }
   }
 }
 
@@ -97,13 +117,20 @@ impl Display for Diagnostic {
     write!(
       formatter,
       "{} ({}..{})",
-      self.message,
+      self.message(),
       u32::from(self.range.start()),
       u32::from(self.range.end())
     )
   }
 }
-impl StandardError for Diagnostic {}
+impl StandardError for Diagnostic {
+  fn source(&self) -> Option<&(dyn StandardError + 'static)> {
+    match self.problem {
+      SyntaxProblem::Escape(_, ref error) => Some(error),
+      SyntaxProblem::Grammar(_) | SyntaxProblem::Character(_) => None,
+    }
+  }
+}
 
 /// Fatal lexing or syntax-tree construction failure.
 #[derive(Debug, Clone, Eq, PartialEq, thiserror::Error)]
@@ -346,10 +373,10 @@ impl<'p> Parser<'p> {
   }
 
   /// Record a recoverable mismatch and consume a non-boundary token as `ERROR`.
-  fn error(&mut self, message: &str) -> ParserResult<()> {
+  fn error(&mut self, message: &'static str) -> ParserResult<()> {
     let diagnostic = Diagnostic {
       range:   self.current_range(),
-      message: message.into(),
+      problem: SyntaxProblem::Grammar(message),
     };
 
     let same_error = self.diagnostics.last().is_some_and(|existing| existing == &diagnostic);
@@ -367,10 +394,10 @@ impl<'p> Parser<'p> {
   }
 
   /// Record a recoverable mismatch without consuming the current recovery-boundary token.
-  fn report_error(&mut self, message: &str) -> ParserResult<()> {
+  fn report_error(&mut self, message: &'static str) -> ParserResult<()> {
     self.add_diagnostic(&Diagnostic {
       range:   self.current_range(),
-      message: message.into(),
+      problem: SyntaxProblem::Grammar(message),
     });
     Err(ParserControl::Syntax)
   }
@@ -385,7 +412,7 @@ impl<'p> Parser<'p> {
       return;
     }
 
-    self.diagnostics.push(diagnostic.clone());
+    self.diagnostics.push(*diagnostic);
   }
 
   /// Ignore a recoverable syntax result while retaining a fatal lexer or builder failure.
@@ -446,10 +473,10 @@ impl<'p> Parser<'p> {
   }
 
   /// Record one diagnostic at an offset within the current lexer token.
-  fn add_relative_error(&mut self, relative_offset: usize, message: &str) {
+  fn add_relative_error(&mut self, relative_offset: usize, problem: &SyntaxProblem) {
     self.add_diagnostic(&Diagnostic {
       range:   self.relative_range(relative_offset),
-      message: message.into(),
+      problem: *problem,
     });
   }
 
@@ -473,7 +500,7 @@ impl<'p> Parser<'p> {
   }
 
   /// Consume the required token or record the supplied mismatch, including unexpected EOF.
-  fn must_token_or(&mut self, kind: SyntaxKind, message: &str) -> ParserResult<()> {
+  fn must_token_or(&mut self, kind: SyntaxKind, message: &'static str) -> ParserResult<()> {
     match self.get_token() {
       Ok(token) => {
         if kind == token {
@@ -485,7 +512,7 @@ impl<'p> Parser<'p> {
       Err(ParserControl::Syntax) => {
         self.add_diagnostic(&Diagnostic {
           range:   self.current_range(),
-          message: "unexpected EOF".into(),
+          problem: SyntaxProblem::Grammar("unexpected EOF"),
         });
         Err(ParserControl::Syntax)
       }
@@ -537,20 +564,19 @@ impl<'p> Parser<'p> {
     Ok(())
   }
 
-  /// Record every invalid source offset produced by one character validator.
-  fn record_character_errors(&mut self, result: Result<(), Vec<usize>>, message: &str) {
-    if let Err(error_indices) = result {
+  /// Record every invalid source offset with the role used to check it.
+  fn validate_text(&mut self, policy: CharacterPolicy) {
+    let text = self.lexer.slice();
+    if let Err(error_indices) = validate_characters(text, policy) {
       for error_index in error_indices {
-        self.add_relative_error(error_index, message);
+        self.add_relative_error(error_index, &SyntaxProblem::Character(policy));
       }
     }
-  }
-
-  /// Record every invalid escape offset while preserving tolerant parsing.
-  fn record_escape_errors(&mut self, result: Result<(), Vec<EscapeError>>) {
-    if let Err(errors) = result {
+    if let CharacterPolicy::String(repr @ (StrRepr::Basic | StrRepr::MultiLine)) = policy
+      && let Err(errors) = check_escape(text)
+    {
       for error in errors {
-        self.add_relative_error(error.offset(), "invalid escape sequence");
+        self.add_relative_error(error.offset(), &SyntaxProblem::Escape(repr, error));
       }
     }
   }
@@ -561,8 +587,7 @@ impl<'p> Parser<'p> {
     reason = "the helper keeps comment character diagnostics coupled to lossless comment-token insertion"
   )]
   fn append_comment(&mut self, token: SyntaxKind) -> ParserResult<()> {
-    let validation = validate_characters(self.lexer.slice(), CharacterPolicy::CommentOrLiteral);
-    self.record_character_errors(validation, "invalid character in comment");
+    self.validate_text(CharacterPolicy::Comment);
     self.insert_token(token, self.lexer.slice())
   }
 
@@ -578,7 +603,7 @@ impl<'p> Parser<'p> {
           self.insert_token(token, self.lexer.slice())?;
           self.add_diagnostic(&Diagnostic {
             range:   self.current_range(),
-            message: "unexpected token".into(),
+            problem: SyntaxProblem::Grammar("unexpected token"),
           });
         }
         _ => {
@@ -849,12 +874,11 @@ impl<'p> Parser<'p> {
     reason = "the helper preserves the query-key normalization that emits periods between float-token segments"
   )]
   fn insert_float_key_segments(&mut self) -> ParserResult<()> {
-    let segments = self.lexer.slice().split('.').map(ToOwned::to_owned).collect::<Vec<_>>();
-    for (index, segment) in segments.into_iter().enumerate() {
+    for (index, segment) in self.lexer.slice().split('.').enumerate() {
       if index != 0 {
         self.insert_token(PERIOD, ".")?;
       }
-      self.insert_token(IDENT, &segment)?;
+      self.insert_token(IDENT, segment)?;
     }
     self.step()
   }
@@ -879,22 +903,16 @@ impl<'p> Parser<'p> {
           self.token_as(IDENT)
         }
       }
-      STRING_LITERAL => {
-        let validation = validate_characters(self.lexer.slice(), CharacterPolicy::CommentOrLiteral);
-        self.record_character_errors(validation, "invalid control character in string literal");
-        self.token_as(IDENT)
-      }
-      STRING => {
-        let character_validation = validate_characters(self.lexer.slice(), CharacterPolicy::BasicString);
-        self.record_character_errors(character_validation, "invalid character in string");
-        let escape_validation = check_escape(self.lexer.slice());
-        self.record_escape_errors(escape_validation);
+      STRING_LITERAL | STRING => {
+        self.validate_string(token)?;
         self.token_as(IDENT)
       }
       FLOAT => {
-        if self.lexer.slice().starts_with('0') {
+        // Query indices retain their numeric grammar. Document keys are bare
+        // strings, so a dotted key such as 01.23 keeps both leading digits.
+        if self.key_pattern_syntax && self.lexer.slice().starts_with('0') {
           self.error("zero-padded numbers are not allowed")
-        } else if self.lexer.slice().starts_with('+') {
+        } else if self.lexer.slice().contains('+') {
           Err(ParserControl::Syntax)
         } else {
           self.insert_float_key_segments()
@@ -1020,7 +1038,11 @@ impl<'p> Parser<'p> {
       INTEGER_HEX => self.parse_radix_integer(16),
       INTEGER_OCT => self.parse_radix_integer(8),
       FLOAT => self.parse_float(),
-      STRING | MULTI_LINE_STRING | STRING_LITERAL | MULTI_LINE_STRING_LITERAL => self.parse_string(token),
+      STRING | MULTI_LINE_STRING | STRING_LITERAL | MULTI_LINE_STRING_LITERAL => {
+        self.validate_string(token)?;
+        self.token()?;
+        Ok(ValueTransition::Complete)
+      }
       BRACKET_START | BRACE_START => self.open_composite(token, phase),
       _ => self.error("expected value").map(|()| ValueTransition::Complete),
     }
@@ -1057,31 +1079,13 @@ impl<'p> Parser<'p> {
     Ok(ValueTransition::Complete)
   }
 
-  /// Validate and consume one basic or literal string token.
-  fn parse_string(&mut self, token: SyntaxKind) -> ParserResult<ValueTransition> {
-    match token {
-      STRING_LITERAL => {
-        let validation = validate_characters(self.lexer.slice(), CharacterPolicy::CommentOrLiteral);
-        self.record_character_errors(validation, "invalid control character in string literal");
-      }
-      MULTI_LINE_STRING_LITERAL => {
-        let validation = validate_characters(self.lexer.slice(), CharacterPolicy::MultilineLiteralString);
-        self.record_character_errors(validation, "invalid character in string");
-      }
-      STRING | MULTI_LINE_STRING => {
-        let character_validation = if token == STRING {
-          validate_characters(self.lexer.slice(), CharacterPolicy::BasicString)
-        } else {
-          validate_characters(self.lexer.slice(), CharacterPolicy::MultilineBasicString)
-        };
-        self.record_character_errors(character_validation, "invalid character in string");
-        let escape_validation = check_escape(self.lexer.slice());
-        self.record_escape_errors(escape_validation);
-      }
-      _ => return self.error("expected string").map(|()| ValueTransition::Complete),
-    }
-    self.token()?;
-    Ok(ValueTransition::Complete)
+  /// Apply the same physical character and escape rules to quoted keys and string values.
+  fn validate_string(&mut self, token: SyntaxKind) -> ParserResult<()> {
+    let Some(repr) = StrRepr::from_syntax(token) else {
+      return self.error("expected string");
+    };
+    self.validate_text(CharacterPolicy::String(repr));
+    Ok(())
   }
 
   /// Open one array or inline-table frame.
@@ -1272,7 +1276,7 @@ impl Parse {
   ///
   /// Returns [`CursorError`] when Rowan cannot allocate the root cursor.
   pub fn into_syntax(self) -> Result<SyntaxNode, CursorError> {
-    SyntaxNode::new_root(self.into_green())
+    SyntaxNode::try_new_root(self.into_green())
   }
 
   /// Turn the parse into a DOM tree.
@@ -1309,8 +1313,10 @@ mod tests {
   use super::Parser;
   use super::ParserControl;
   use super::ParserResult;
+  use super::SyntaxProblem;
   use super::parse;
   use crate::dom::Node;
+  use crate::dom::node::StrRepr;
   use crate::syntax::SyntaxKind;
   use crate::syntax::kind::BRACKET_END;
   use crate::syntax::kind::COMMA;
@@ -1324,9 +1330,14 @@ mod tests {
   use crate::syntax::kind::VALUE;
   use crate::test_support::DomFixtureFailure;
   use crate::test_support::parse_with_dom;
+  use crate::util::CharacterPolicy;
+  use crate::util::EscapeError;
+  use crate::util::EscapeErrorKind;
 
   /// Complete parse outcomes retained across one parser scenario.
   type ParsedCases<const N: usize> = [Result<Parse, ParseFailure>; N];
+  /// Text, expected basic escape location, and original parse, including literal controls.
+  type EscapeCase<'text> = (&'text str, Option<(StrRepr, usize)>, Result<Parse, ParseFailure>);
   /// A parser scenario's native predicate failure.
   type ParseCheck<const N: usize> = Box<PredicateFailure<ParsedCases<N>>>;
   /// Source, parse, and frozen DOM retained across deep-tree validation.
@@ -1365,7 +1376,7 @@ mod tests {
 
   /// Render every syntax element of one kind in source order without consuming the parse.
   fn syntax_kind_texts(parsed: &Parse, kind: SyntaxKind) -> Result<Vec<String>, CursorError> {
-    process_results(parsed.clone().into_syntax()?.descendants_with_tokens(), |elements| {
+    process_results(parsed.clone().into_syntax()?.try_descendants_with_tokens(), |elements| {
       elements
         .filter(|element| element.kind() == kind)
         .map(|element| element.to_string())
@@ -1506,15 +1517,15 @@ mod tests {
   fn error_collection_suppresses_only_exact_adjacent_duplicates() -> Result<(), impl Debug> {
     let first = Diagnostic {
       range:   TextRange::new(TextSize::new(0), TextSize::new(1)),
-      message: "first".into(),
+      problem: SyntaxProblem::Grammar("first"),
     };
     let distinct_message = Diagnostic {
       range:   first.range,
-      message: "second".into(),
+      problem: SyntaxProblem::Grammar("second"),
     };
     let distinct_range = Diagnostic {
       range:   TextRange::new(TextSize::new(1), TextSize::new(2)),
-      message: "first".into(),
+      problem: SyntaxProblem::Grammar("first"),
     };
     let observed = Parser::new("").map(|mut parser| {
       parser.add_diagnostic(&first);
@@ -1527,6 +1538,76 @@ mod tests {
       observed,
       Ok(vec![first, distinct_message, distinct_range]),
       "only an exact adjacent duplicate may be suppressed",
+    )
+    .map(drop)
+    .map_err(Box::new)
+  }
+
+  /// Equal offsets and presentation text must not erase a token's quoting form.
+  #[test]
+  fn forbidden_characters_retain_the_original_token() -> Result<(), impl Debug> {
+    let cases = [
+      ("#\u{7f}", CharacterPolicy::Comment, 1),
+      ("a=\"\u{7f}\"", CharacterPolicy::String(StrRepr::Basic), 3),
+      ("a='\u{7f}'", CharacterPolicy::String(StrRepr::Literal), 3),
+      ("a=\"\"\"\u{7f}\"\"\"", CharacterPolicy::String(StrRepr::MultiLine), 5),
+      ("a='''\u{7f}'''", CharacterPolicy::String(StrRepr::MultiLineLiteral), 5),
+      ("\"\u{7f}\"=1", CharacterPolicy::String(StrRepr::Basic), 1),
+      ("'\u{7f}'=1", CharacterPolicy::String(StrRepr::Literal), 1),
+    ];
+    ensure_that(
+      cases.map(|(source, policy, offset)| {
+        let expected = Diagnostic {
+          range:   TextRange::empty(TextSize::new(offset)),
+          problem: SyntaxProblem::Character(policy),
+        };
+        (source, expected, parse(source))
+      }),
+      "every invalid key, comment, and value must retain its token and original byte coordinate",
+      |observed| {
+        observed.iter().all(|&(source, expected, ref parsed)|
+        matches!(*parsed, Ok(ref document) if document.green().to_string() == source && document.diagnostics() == [expected]))
+      },
+    )
+    .map(drop)
+    .map_err(Box::new)
+  }
+
+  /// Only basic forms interpret a backslash as an escape, including in quoted keys.
+  #[test]
+  fn invalid_escapes_retain_the_lexical_failure() -> Result<(), impl Debug> {
+    use std::error::Error;
+    let cases = [
+      (r#""\q"=1"#, Some((StrRepr::Basic, 1))),
+      (r#"a="\q""#, Some((StrRepr::Basic, 1))),
+      (r#"a="""\q""""#, Some((StrRepr::MultiLine, 3))),
+      (r"'\q'=1", None),
+      (r"a='\q'", None),
+      (r"a='''\q'''", None),
+      (r"#\q", None),
+    ];
+    let accepted = |&(source, expected, ref parsed): &EscapeCase<'_>| {
+      let Ok(ref value) = *parsed else { return false };
+      if value.green().to_string() != source {
+        return false;
+      }
+      let Some((expected_repr, offset)) = expected else {
+        return value.diagnostics().is_empty();
+      };
+      let [ref diagnostic] = *value.diagnostics() else { return false };
+      let SyntaxProblem::Escape(repr, error) = diagnostic.problem else {
+        return false;
+      };
+      repr == expected_repr
+        && error.kind() == EscapeErrorKind::UnknownSequence
+        && error.offset() == offset
+        && diagnostic.message() == "invalid escape sequence"
+        && diagnostic.source().and_then(<dyn Error>::downcast_ref::<EscapeError>) == Some(&error)
+    };
+    ensure_that(
+      cases.map(|(source, expected)| (source, expected, parse(source))),
+      "escape errors retain the basic string form and the native offset, while literals accept a backslash",
+      |observed| observed.iter().all(accepted),
     )
     .map(drop)
     .map_err(Box::new)
@@ -1613,6 +1694,28 @@ mod tests {
     .map_err(Box::new)
   }
 
+  /// Interpret a dot between digits according to its position in the entry.
+  #[test]
+  fn bare_key_segments_retain_leading_zeros_without_relaxing_values() -> Result<(), ParseCheck<3>> {
+    ensure_that(
+      [parse("01.23 = true\n"), parse("key = 01.23\n"), parse("1e+2 = true\n")],
+      "numeric key segments are lossless, while padded values and plus signs in bare keys remain invalid",
+      |observed| {
+        let [ref key, ref padded, ref plus] = *observed;
+        key.as_ref().is_ok_and(|parsed| {
+          parsed.diagnostics().is_empty() && syntax_kind_texts(parsed, IDENT).is_ok_and(|segments| segments == ["01", "23"])
+        }) && padded
+          .as_ref()
+          .is_ok_and(|parsed| diagnostic_count(parsed, "zero-padded numbers are not allowed") == 1)
+          && plus
+            .as_ref()
+            .is_ok_and(|parsed| diagnostic_count(parsed, "expected identifier") > 0)
+      },
+    )
+    .map(drop)
+    .map_err(Box::new)
+  }
+
   /// Parse, preserve, and freeze one deeply nested valid or invalid composite.
   fn ensure_deep_composite(source: String, valid: bool, expected_node: impl FnOnce(&Node) -> bool) -> Result<DeepParse, DeepParseFailure> {
     let parsed = parse_with_dom(&source, "the deep composite fixture must parse and publish its DOM");
@@ -1668,5 +1771,67 @@ mod tests {
   fn deeply_nested_invalid_inline_tables_terminate_and_freeze() -> Result<(), DeepParseFailure> {
     let depth = 10_000;
     ensure_deep_composite(format!("value = {}0\n", "{ nested = ".repeat(depth)), false, Node::is_table).map(drop)
+  }
+
+  /// A complete parse result retained when a valid-input contract fails.
+  type ValidParseFailure = PredicateFailure<Result<Parse, ParseFailure>>;
+
+  /// Accept local-time values inside inline arrays without diagnostics.
+  #[test]
+  fn time_in_arrays() -> Result<(), ValidParseFailure> {
+    let src = "
+    a = [00:00:01, 02:03:04]
+    ";
+
+    ensure_that(parse(src), "valid times in arrays must not produce diagnostics", |parsed| {
+      parsed.as_ref().is_ok_and(|value| value.diagnostics().is_empty())
+    })
+    .map(drop)
+  }
+
+  /// Accept trailing comments on regular and array-of-tables headers.
+  #[test]
+  fn comments_after_tables() -> Result<(), ValidParseFailure> {
+    let src = "
+[[array]] # foo
+[table] # foo
+";
+    ensure_that(parse(src), "comments after table headers must not produce diagnostics", |parsed| {
+      parsed.as_ref().is_ok_and(|value| value.diagnostics().is_empty())
+    })
+    .map(drop)
+  }
+
+  /// Treat date-shaped tokens as legal table and entry keys.
+  #[test]
+  fn dates_in_table_keys() -> Result<(), ValidParseFailure> {
+    let src = "
+[2024-01-01]
+2024-01-01 = true
+
+[[2024-01-02]]
+2024-01-01 = true
+";
+    ensure_that(parse(src), "dates used as table keys must not produce diagnostics", |parsed| {
+      parsed.as_ref().is_ok_and(|value| value.diagnostics().is_empty())
+    })
+    .map(drop)
+  }
+
+  /// Accept the supported multiline inline-table form with a trailing comma.
+  #[test]
+  fn inline_table_with_linebreaks_and_trailing_comma() -> Result<(), ValidParseFailure> {
+    let src = r#"
+cooldowns = { 
+    foo = "foo",
+    bar = "bar",
+}
+"#;
+    ensure_that(
+      parse(src),
+      "supported multiline inline tables must not produce diagnostics",
+      |parsed| parsed.as_ref().is_ok_and(|value| value.diagnostics().is_empty()),
+    )
+    .map(drop)
   }
 }

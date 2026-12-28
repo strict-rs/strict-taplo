@@ -1,6 +1,7 @@
 "use strict";
 
 const assert = require("node:assert/strict");
+const { spawnSync } = require("node:child_process");
 const path = require("node:path");
 const { Readable, Writable } = require("node:stream");
 
@@ -85,6 +86,31 @@ function expectThrown(label, operation, fragments) {
 }
 
 async function main() {
+  const cli = path.resolve(__dirname, "../cli/dist/cli.js");
+  for (const spans of [true, false]) {
+    const result = spawnSync(
+      process.execPath,
+      [cli, "--verbose", ...(spans ? ["--log-spans"] : []), "fmt", "--no-auto-config", "-"],
+      {
+        encoding: "utf8",
+        env: { ...process.env, RUST_LOG: "taplo_wasm=info" },
+        input: "value=1\n",
+        timeout: 2_000,
+      }
+    );
+    assert.ifError(result.error);
+    assert.equal(result.signal, null, result.stderr);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout, "value = 1\n");
+    assert.doesNotMatch(result.stderr, /\x1b\[/, "piped stderr must use plain text");
+    if (spans) {
+      assert.match(result.stderr, /\bnew\b[\s\S]*\bclose\b/, "the CLI span must open and close");
+      assert.doesNotMatch(result.stderr, /time\.(busy|idle)/, "Wasm cannot measure span durations");
+    } else {
+      assert.doesNotMatch(result.stderr, /\b(new|close)\b/, "span events require --log-spans");
+    }
+  }
+
   const input = Readable.from([Buffer.from("abc")]);
   const output = [];
   const convertedStreams = convertEnv(

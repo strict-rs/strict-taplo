@@ -29,6 +29,7 @@ use crate::dom::KeyOrIndex;
 use crate::dom::Keys;
 use crate::dom::error::Diagnostic;
 use crate::syntax::SyntaxElement;
+use crate::syntax::SyntaxKind;
 use crate::util::escape;
 
 /// Validated identity and immutable record of one arena node.
@@ -872,6 +873,7 @@ impl Str {
 
 define_representation! {
   /// Source representation of a string value.
+  #[derive(Hash)]
   pub enum StrRepr {
     /// A double-quoted basic string.
     Basic,
@@ -881,6 +883,19 @@ define_representation! {
     Literal,
     /// A multiline single-quoted literal string.
     MultiLineLiteral,
+  }
+}
+
+impl StrRepr {
+  /// Preserve the original quoting form for validation and semantic decoding.
+  pub(crate) const fn from_syntax(kind: SyntaxKind) -> Option<Self> {
+    match kind {
+      SyntaxKind::STRING => Some(Self::Basic),
+      SyntaxKind::MULTI_LINE_STRING => Some(Self::MultiLine),
+      SyntaxKind::STRING_LITERAL => Some(Self::Literal),
+      SyntaxKind::MULTI_LINE_STRING_LITERAL => Some(Self::MultiLineLiteral),
+      _ => None,
+    }
   }
 }
 
@@ -1934,11 +1949,39 @@ mod tests {
     .map_err(Box::new)
   }
 
+  /// Preserve the exact source while decoding calendar years before the year 1000.
+  #[test]
+  fn zero_padded_dates_reach_the_dom_without_numeric_diagnostics() -> Result<(), impl Debug> {
+    let source = "token_expires_at = 0001-01-01T00:00:00Z\nlocal = 0004-02-29T12:34:56\ndate = 0400-02-29\n";
+    ensure_that(
+      dom_fixture(source),
+      "early dates must reach the DOM with their original years and kinds",
+      |outcome| {
+        outcome.as_ref().is_ok_and(|fixture| {
+          let [offset, local, date] = ["token_expires_at", "local", "date"].map(|key| Some(fixture.1.get_key(key)?.as_date()?.value()));
+          (
+            fixture.0.diagnostics().is_empty(),
+            fixture.0.green().to_string().as_str(),
+            fixture.2.is_ok(),
+            matches!(offset, Some(super::DateTimeValue::OffsetDateTime(instant)) if instant.year() == 1),
+            matches!(local, Some(super::DateTimeValue::LocalDateTime(instant)) if instant.year() == 4),
+            matches!(date, Some(super::DateTimeValue::Date(day)) if day.year() == 400),
+          ) == (true, source, true, true, true, true)
+        })
+      },
+    )
+    .map(drop)
+    .map_err(Box::new)
+  }
+
   /// Normalize each supported alternate date/time spelling without changing its semantic value.
   #[test]
   fn date_time_decoding_normalizes_alternate_spellings() -> Result<(), impl Debug> {
     ensure_that(
-      dom_fixture("space = 1979-05-27 07:32:00z\nlower = 1979-05-27t07:32:00z\ncomma = 07:32:00,5\n"),
+      dom_fixture(concat!(
+        "space = 1979-05-27 07:32:00z\nlower = 1979-05-27t07:32:00z\ncomma = 07:32:00,5\n",
+        "minute = 07:32\nlocal = 1979-05-27 07:32\nutc = 1979-05-27t07:32z\nzone = 1979-05-27T07:32-07:00\n",
+      )),
       "alternate date-time spellings must normalize without changing semantic values",
       |fixture| {
         let Ok(ref value) = *fixture else {
@@ -1950,6 +1993,10 @@ mod tests {
             ("space", "1979-05-27T07:32:00Z"),
             ("lower", "1979-05-27T07:32:00Z"),
             ("comma", "07:32:00.5"),
+            ("minute", "07:32:00"),
+            ("local", "1979-05-27T07:32:00"),
+            ("utc", "1979-05-27T07:32:00Z"),
+            ("zone", "1979-05-27T07:32:00-07:00"),
           ]
           .into_iter()
           .all(|(key, expected)| {

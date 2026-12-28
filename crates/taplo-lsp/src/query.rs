@@ -87,7 +87,7 @@ impl Query {
 
   /// Resolve the syntax token and narrowest semantic node at one valid source offset.
   fn position_info_at(root: &Node, syntax: &SyntaxNode, offset: TextSize) -> Result<Option<PositionInfo>, RangeError> {
-    let token = match syntax.token_at_offset(offset)? {
+    let token = match syntax.try_token_at_offset(offset)? {
       TokenAtOffset::None => return Ok(None),
       TokenAtOffset::Single(single) => single,
       TokenAtOffset::Between(_, right) => right,
@@ -144,7 +144,7 @@ impl Query {
     if !after.syntax.parent_ancestors().any(|ancestor| ancestor == header_syntax) {
       return Ok(false);
     }
-    let opening_bracket = process_results(header_syntax.children_with_tokens(), |elements| {
+    let opening_bracket = process_results(header_syntax.try_children_with_tokens(), |elements| {
       elements
         .filter(|element| element.kind() == BRACKET_START)
         .filter_map(SyntaxElement::into_token)
@@ -200,7 +200,7 @@ impl Query {
     let Some(entry) = position.syntax.parent_ancestors().find(|ancestor| ancestor.kind() == ENTRY) else {
       return Ok(None);
     };
-    entry.first_child_by_kind(&|child_kind| child_kind == kind)
+    entry.first_child_by_kind(|child_kind| child_kind == kind)
   }
 
   /// Return an identifier token's zero-based segment index within its table header.
@@ -218,7 +218,7 @@ impl Query {
     let Some(key) = first_key(&header)? else {
       return Ok(None);
     };
-    process_results(key.descendants_with_tokens(), |elements| {
+    process_results(key.try_descendants_with_tokens(), |elements| {
       elements
         .filter_map(SyntaxElement::into_token)
         .filter(|candidate| candidate.kind() == IDENT)
@@ -240,7 +240,7 @@ impl Query {
     let Some(root_syntax) = root.syntax().and_then(|syntax| syntax.as_node()) else {
       return Ok((Keys::empty(), root.clone()));
     };
-    let last_header = process_results(root_syntax.descendants(), |descendants| {
+    let last_header = process_results(root_syntax.try_descendants(), |descendants| {
       descendants
         .skip(1)
         .filter(|node| matches!(node.kind(), TABLE_HEADER | TABLE_ARRAY_HEADER))
@@ -302,7 +302,7 @@ impl Query {
       return Ok(false);
     };
 
-    process_results(key_syntax.siblings_with_tokens(Direction::Next), |siblings| {
+    process_results(key_syntax.try_siblings_with_tokens(Direction::Next), |siblings| {
       siblings
         .skip(1)
         .find_map(|sibling| match sibling.kind() {
@@ -335,7 +335,7 @@ impl Query {
       None => return Ok(false),
     };
 
-    process_results(syntax.siblings_with_tokens(Direction::Prev), |mut siblings| {
+    process_results(syntax.try_siblings_with_tokens(Direction::Prev), |mut siblings| {
       siblings
         .find_map(|sibling| match sibling.kind() {
           EQ => Some(true),
@@ -355,7 +355,7 @@ impl Query {
     let Some(value_syntax) = self.entry_value()? else {
       return Ok(false);
     };
-    process_results(value_syntax.descendants_with_tokens(), |mut elements| {
+    process_results(value_syntax.try_descendants_with_tokens(), |mut elements| {
       elements.any(|element| matches!(element.kind(), STRING_LITERAL | MULTI_LINE_STRING_LITERAL))
     })
   }
@@ -472,12 +472,18 @@ fn enclosing_header(token: &SyntaxToken) -> Option<SyntaxNode> {
 
 /// Return the first key node at or beneath a header.
 fn first_key(header: &SyntaxNode) -> Result<Option<SyntaxNode>, CursorError> {
-  process_results(header.descendants(), |mut descendants| descendants.find(|node| node.kind() == KEY))
+  process_results(header.try_descendants(), |mut descendants| {
+    descendants.find(|node| node.kind() == KEY)
+  })
 }
 
 /// Return the first direct child of one kind when it is a token.
 fn first_child_token(parent: &SyntaxNode, token_kind: SyntaxKind) -> Result<Option<SyntaxToken>, CursorError> {
-  let element = parent.first_child_or_token_by_kind(&|kind| kind == token_kind)?;
+  let element = parent
+    .try_children_with_tokens()
+    .by_kind(|kind| kind == token_kind)
+    .next()
+    .transpose()?;
   Ok(element.and_then(SyntaxElement::into_token))
 }
 
@@ -488,7 +494,7 @@ fn decoded_keys(key: Option<SyntaxNode>) -> Result<Keys, CursorError> {
 
 /// Return whether traversing trivia in one direction reaches a line boundary before content.
 fn reaches_line_boundary(syntax: &SyntaxToken, direction: Direction) -> Result<bool, CursorError> {
-  process_results(syntax.siblings_with_tokens(direction), |mut siblings| {
+  process_results(syntax.try_siblings_with_tokens(direction), |mut siblings| {
     siblings
       .find_map(|sibling| match sibling.kind() {
         NEWLINE => Some(true),
@@ -629,13 +635,13 @@ mod tests {
         let Some(entry_syntax) = entry_fixture.0.syntax().and_then(|syntax| syntax.as_node()) else {
           return false;
         };
-        let Ok(entry_tokens) = entry_syntax.token_at_offset(TextSize::from(1)) else {
+        let Ok(entry_tokens) = entry_syntax.try_token_at_offset(TextSize::from(1)) else {
           return false;
         };
         let Some(header_syntax) = header_fixture.0.syntax().and_then(|syntax| syntax.as_node()) else {
           return false;
         };
-        let header_period = process_results(header_syntax.descendants_with_tokens(), |elements| {
+        let header_period = process_results(header_syntax.try_descendants_with_tokens(), |elements| {
           elements
             .filter_map(SyntaxElement::into_token)
             .find(|token| token.kind() == PERIOD)

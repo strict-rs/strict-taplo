@@ -1,14 +1,15 @@
 [package]
 name         = "taplo"
-publish      = ["strict"]
+publish      = { workspace = true }
 description  = "A TOML parser, analyzer and formatter library"
+include      = ["/src/**", "/benches/**", "/examples/**", "/test-data/**", "/README.md", "/CHANGELOG.md"]
 version      = { workspace = true }
 rust-version = { workspace = true }
 categories   = ["parser-implementations", "parsing"]
 keywords     = ["toml", "parser", "formatter", "linter"]
 readme       = "README.md"
 authors      = { workspace = true }
-edition = { workspace = true }
+edition      = { workspace = true }
 license      = { workspace = true }
 repository   = { workspace = true }
 
@@ -20,26 +21,25 @@ default = ["serde"]
 schema  = ["schemars"]
 
 [dependencies]
-globset    = { workspace = true }
-itertools  = { workspace = true }
-logos      = { workspace = true }
-rowan      = { workspace = true }
-serde_json = { workspace = true }
-thiserror  = { workspace = true }
-time       = { workspace = true, features = ["parsing", "formatting", "macros"] }
+globset   = { workspace = true }
+itertools = { workspace = true }
+logos     = { workspace = true }
+rowan     = { workspace = true }
+thiserror = { workspace = true }
+time      = { workspace = true, features = ["parsing", "formatting", "macros"] }
 
 schemars = { workspace = true, optional = true }
 serde    = { workspace = true, features = ["derive"], optional = true }
 
 [dev-dependencies]
-criterion        = { workspace = true }   # criterion -> clap
-proptest         = { workspace = true }
-serde_json       = { workspace = true }
+criterion           = { workspace = true } # criterion -> clap
+proptest            = { workspace = true }
+serde_json          = { workspace = true }
 strict-test-support = { workspace = true }
-toml             = { workspace = true }
+toml                = { workspace = true }
 
 [target.'cfg(unix)'.dev-dependencies]
-pprof = { workspace = true, features = ["flamegraph", "criterion"] } # pprof -> criterion -> clap
+pprof.workspace = true
 
 [package.metadata.docs.rs]
 features = ["serde", "schema"]

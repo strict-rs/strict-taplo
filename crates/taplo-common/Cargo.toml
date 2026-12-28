@@ -1,14 +1,15 @@
 [package]
 name         = "taplo-common"
-publish      = ["strict"]
+publish      = { workspace = true }
 description  = "Shared code for taplo utilities."
+include      = ["/src/**", "/README.md", "/CHANGELOG.md"]
 version      = { workspace = true }
 rust-version = { workspace = true }
 categories   = ["config", "development-tools"]
 keywords     = ["toml", "configuration", "schema", "formatter", "language-server"]
 readme       = "README.md"
 authors      = { workspace = true }
-edition = { workspace = true }
+edition      = { workspace = true }
 license      = { workspace = true }
 repository   = { workspace = true }
 
@@ -21,7 +22,7 @@ native-tls = ["reqwest/native-tls"]
 # rustls with the aws-lc-rs crypto provider. reqwest supplies that provider when the
 # process has not installed one.
 rustls-tls = ["reqwest/rustls"]
-schema     = []
+schema     = ["dep:hex", "dep:itertools", "dep:json_value_merge", "dep:jsonschema", "dep:regex", "dep:semver", "dep:sha1"]
 reqwest    = ["dep:reqwest"]
 
 [dependencies]
@@ -30,21 +31,21 @@ taplo = { workspace = true, features = ["schema", "serde"] }
 futures            = { workspace = true }
 glob               = { workspace = true }
 globset            = { workspace = true }
-hex                = { workspace = true }
+hex                = { workspace = true, optional = true }
 indexmap           = { workspace = true, features = ["rayon", "serde"] }
-itertools          = { workspace = true }
-json_value_merge   = { workspace = true }
-jsonschema         = { workspace = true, default-features = false }
+itertools          = { workspace = true, optional = true }
+json_value_merge   = { workspace = true, optional = true }
+jsonschema         = { workspace = true, optional = true, default-features = false }
 lru                = { workspace = true }
 parking_lot        = { workspace = true }
 percent-encoding   = { workspace = true }
-regex              = { workspace = true }
+regex              = { workspace = true, optional = true }
 reqwest            = { workspace = true, optional = true }
 schemars           = { workspace = true, features = ["url2"] }
-semver             = { workspace = true, features = ["serde"] }
+semver             = { workspace = true, optional = true, features = ["serde"] }
 serde              = { workspace = true, features = ["derive"] }
 serde_json         = { workspace = true, features = ["preserve_order"] }
-sha1               = { workspace = true }
+sha1               = { workspace = true, optional = true }
 thiserror          = { workspace = true }
 time               = { workspace = true, features = ["serde"] }
 tracing            = { workspace = true }

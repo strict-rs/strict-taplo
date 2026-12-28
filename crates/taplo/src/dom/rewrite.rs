@@ -8,6 +8,7 @@ use core::fmt;
 use core::iter::once;
 use std::cmp::Reverse;
 use std::ops::Range;
+use std::str::FromStr;
 use std::sync::Arc;
 
 use itertools::Itertools as _;
@@ -53,10 +54,6 @@ impl ExactPath {
   ///
   /// Returns [`RewriteError::InvalidPath`] when `path` is not an exact TOML
   /// key path.
-  #[allow(
-    clippy::single_call_fn,
-    reason = "the public constructor defines exact-path validation independently of the TryFrom convenience boundary"
-  )]
   pub fn parse(path: &str) -> Result<Self, RewriteError> {
     if path.is_empty() {
       return Ok(Self::default());
@@ -72,7 +69,7 @@ impl ExactPath {
     }
 
     let syntax = parsed.into_syntax()?;
-    let mut entries = syntax.children().by_kind(|kind| kind == SyntaxKind::ENTRY);
+    let mut entries = syntax.try_children().by_kind(|kind| kind == SyntaxKind::ENTRY);
     let Some(entry) = entries.next().transpose()? else {
       return Err(RewriteError::InvalidPath {
         path:   path.into(),
@@ -86,7 +83,7 @@ impl ExactPath {
       });
     }
 
-    let Some(key) = entry.first_child_by_kind(&|kind| kind == SyntaxKind::KEY)? else {
+    let Some(key) = entry.first_child_by_kind(|kind| kind == SyntaxKind::KEY)? else {
       return Err(RewriteError::InvalidPath {
         path:   path.into(),
         reason: "the path does not contain a key".into(),
@@ -183,6 +180,14 @@ impl TryFrom<&str> for ExactPath {
   type Error = RewriteError;
 
   fn try_from(source: &str) -> Result<Self, Self::Error> {
+    Self::parse(source)
+  }
+}
+
+impl FromStr for ExactPath {
+  type Err = RewriteError;
+
+  fn from_str(source: &str) -> Result<Self, Self::Err> {
     Self::parse(source)
   }
 }
@@ -1062,7 +1067,7 @@ impl Rewrite {
   pub fn array_elements(&self, path: &ExactPath) -> Result<Vec<ArrayElementFragment>, RewriteError> {
     let syntax = self.inline_array_syntax(path)?;
     let mut fragments = Vec::new();
-    for step in syntax.children().by_kind(|kind| kind == SyntaxKind::VALUE) {
+    for step in syntax.try_children().by_kind(|kind| kind == SyntaxKind::VALUE) {
       fragments.push(self.array_element_fragment(&syntax, &step?)?);
     }
     Ok(fragments)
@@ -1350,14 +1355,14 @@ impl Rewrite {
 
   /// Return all direct root entries in source order.
   fn top_level_entries(&self) -> Result<Vec<SyntaxNode>, RewriteError> {
-    Ok(process_results(self.root_syntax()?.children(), |children| {
+    Ok(process_results(self.root_syntax()?.try_children(), |children| {
       children.filter(|child| child.kind() == SyntaxKind::ENTRY).collect()
     })?)
   }
 
   /// Return root entries that precede the first table header.
   fn top_level_entries_before_first_header(&self) -> Result<Vec<SyntaxNode>, RewriteError> {
-    Ok(process_results(self.root_syntax()?.children(), |children| {
+    Ok(process_results(self.root_syntax()?.try_children(), |children| {
       children
         .take_while(|child| !matches!(child.kind(), SyntaxKind::TABLE_HEADER | SyntaxKind::TABLE_ARRAY_HEADER))
         .filter(|child| child.kind() == SyntaxKind::ENTRY)
@@ -1374,13 +1379,13 @@ impl Rewrite {
       .map(|entry| text_range(entry.text_range()))
       .collect::<Result<Vec<_>, RewriteError>>()?;
     let headers = root
-      .children()
+      .try_children()
       .by_kind(|child_kind| matches!(child_kind, SyntaxKind::TABLE_HEADER | SyntaxKind::TABLE_ARRAY_HEADER))
       .map(|step| {
         let header = step?;
         let path = path_from_header(&header)?;
         let core = text_range(header.text_range())?;
-        let Some(key_syntax) = header.first_child_by_kind(&|child_kind| child_kind == SyntaxKind::KEY)? else {
+        let Some(key_syntax) = header.first_child_by_kind(|child_kind| child_kind == SyntaxKind::KEY)? else {
           return Err(RewriteError::InvalidFragment {
             kind:   FragmentKind::TableBlock,
             reason: "the table header has no key syntax".into(),
@@ -1612,13 +1617,13 @@ impl Rewrite {
       return Ok(false);
     }
     let syntax = parsed.into_syntax()?;
-    let header_count = process_results(syntax.children(), |children| {
+    let header_count = process_results(syntax.try_children(), |children| {
       children
         .filter(|child| matches!(child.kind(), SyntaxKind::TABLE_HEADER | SyntaxKind::TABLE_ARRAY_HEADER))
         .count()
     })?;
-    let has_entry = syntax.first_child_by_kind(&|kind| kind == SyntaxKind::ENTRY)?.is_some();
-    let has_comment = process_results(syntax.descendants_with_tokens(), |mut elements| {
+    let has_entry = syntax.first_child_by_kind(|kind| kind == SyntaxKind::ENTRY)?.is_some();
+    let has_comment = process_results(syntax.try_descendants_with_tokens(), |mut elements| {
       elements.any(|element| element.kind() == SyntaxKind::COMMENT)
     })?;
     Ok(header_count == 1 && !has_entry && !has_comment)
@@ -1694,7 +1699,7 @@ impl Rewrite {
 
   /// Collect comments that are not attached to any array element.
   fn detached_array_comments(&self, array: &SyntaxNode) -> Result<Vec<DetachedArrayComment>, RewriteError> {
-    let element_ranges = process_results(array.children(), |children| {
+    let element_ranges = process_results(array.try_children(), |children| {
       children
         .filter(|child| child.kind() == SyntaxKind::VALUE)
         .map(|element| {
@@ -1706,7 +1711,7 @@ impl Rewrite {
     })??;
 
     let mut detached = Vec::new();
-    for step in array.descendants_with_tokens() {
+    for step in array.try_descendants_with_tokens() {
       let comment = step?;
       if comment.kind() != SyntaxKind::COMMENT {
         continue;
@@ -1740,7 +1745,7 @@ impl Rewrite {
     let core = text_range(value_syntax.text_range())?;
     let interior = delimited_interior(array, SyntaxKind::BRACKET_START, SyntaxKind::BRACKET_END)?;
     let mut preceding_comma_end = interior.start;
-    for step in array.children_with_tokens().by_kind(|kind| kind == SyntaxKind::COMMA) {
+    for step in array.try_children_with_tokens().by_kind(|kind| kind == SyntaxKind::COMMA) {
       let comma = text_range(step?.text_range())?;
       if comma.end <= core.start {
         preceding_comma_end = comma.end;
@@ -2339,7 +2344,7 @@ fn path_from_header(header: &SyntaxNode) -> Result<ExactPath, RewriteError> {
 
 /// Extract a literal path from the key syntax owned by one typed fragment.
 fn path_from_key_owner(owner: &SyntaxNode, kind: FragmentKind) -> Result<ExactPath, RewriteError> {
-  let Some(key) = owner.first_child_by_kind(&|child_kind| child_kind == SyntaxKind::KEY)? else {
+  let Some(key) = owner.first_child_by_kind(|child_kind| child_kind == SyntaxKind::KEY)? else {
     let reason = match kind {
       FragmentKind::Entry => "the entry has no key syntax",
       FragmentKind::TableBlock => "the table header has no key syntax",
@@ -2357,12 +2362,17 @@ fn path_from_key_owner(owner: &SyntaxNode, kind: FragmentKind) -> Result<ExactPa
 
 /// Return the source interior between one pair of delimiters.
 fn delimited_interior(syntax: &SyntaxNode, open_kind: SyntaxKind, close_kind: SyntaxKind) -> Result<Range<usize>, RewriteError> {
-  let Some(open) = syntax.first_child_or_token_by_kind(&|kind| kind == open_kind)? else {
+  let Some(open) = syntax
+    .try_children_with_tokens()
+    .by_kind(|kind| kind == open_kind)
+    .next()
+    .transpose()?
+  else {
     return Err(RewriteError::InvalidSourceRange {
       start: 0, end: 0
     });
   };
-  let Some(close) = process_results(syntax.children_with_tokens(), |elements| {
+  let Some(close) = process_results(syntax.try_children_with_tokens(), |elements| {
     elements.filter(|element| element.kind() == close_kind).last()
   })?
   else {
@@ -2683,7 +2693,7 @@ mod tests {
       (
         ExactPath::parse(""),
         fixture_quoted,
-        ExactPath::parse("items.*"),
+        "items.*".parse::<ExactPath>(),
         ExactPath::parse("items.\"*\""),
         ExactPath::parse("items[0]"),
       ),
@@ -2733,7 +2743,7 @@ mod tests {
     .map(|(key, expected)| {
       let path = ExactPath::from_segments([key]);
       let rendered = path.to_string();
-      let reparsed = ExactPath::parse(&rendered);
+      let reparsed = rendered.parse::<ExactPath>();
       (key, expected, path, rendered, reparsed)
     });
     ensure_that(observed, "canonical path spellings must round-trip every literal key", |cases| {

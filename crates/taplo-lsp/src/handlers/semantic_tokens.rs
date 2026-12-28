@@ -178,7 +178,7 @@ impl TokenType {
 fn create_tokens(syntax: &SyntaxNode, mapper: &Mapper) -> Result<Vec<SemanticToken>, SemanticTokenError> {
   let mut builder = SemanticTokensBuilder::new(mapper);
 
-  for step in syntax.descendants_with_tokens() {
+  for step in syntax.try_descendants_with_tokens() {
     let element = step?;
     let Some(token) = element.as_token() else {
       continue;
@@ -191,10 +191,10 @@ fn create_tokens(syntax: &SyntaxNode, mapper: &Mapper) -> Result<Vec<SemanticTok
     let Some(key) = token.parent() else {
       continue;
     };
-    let Some(value_syntax) = key.next_sibling()? else {
+    let Some(value_syntax) = key.try_next_sibling()? else {
       continue;
     };
-    let Some(composite) = value_syntax.first_child()? else {
+    let Some(composite) = value_syntax.try_first_child()? else {
       continue;
     };
     match composite.kind() {

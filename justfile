@@ -7,6 +7,8 @@ set windows-shell := ["powershell.exe", "-NoLogo", "-Command"]
 # `just x` is the canonical entry point for the consumer-compiled extension
 # runner. The installed `template` binary permits direct invocation.
 export STASK_VIA_JUST := "1"
+# Use the installed CLI matching Cargo's binding schema for the JavaScript build.
+export WASM_BINDGEN_BIN := env('WASM_BINDGEN_BIN', 'wasm-bindgen')
 
 # This justfile is the canonical repository entry point and command index.
 # Standard recipes are thin dispatchers into the installed `template` binary.

@@ -23,7 +23,7 @@ export default {
       debug: process.env["RELEASE"] !== "true",
       nodejs: true,
       inlineWasm: true,
-      cargoArgs: ["--features", "cli", "--frozen"],
+      cargoArgs: ["--features", "cli"],
       verbose: process.env["VERBOSE"] === "true",
     }),
     commonjs(),

@@ -295,7 +295,7 @@ impl FromStr for Keys {
   fn from_str(source: &str) -> Result<Self, Self::Err> {
     let parse = Parser::new(source).and_then(Parser::parse_key_only)?;
     if let Some(diagnostic) = parse.diagnostics().first() {
-      return Err(QueryError::InvalidKey(diagnostic.clone()));
+      return Err(QueryError::InvalidKey(*diagnostic));
     }
     Ok(Self::from_syntax(&parse.into_syntax()?.into())?)
   }
@@ -602,13 +602,13 @@ impl CommentStore {
     let Some(root) = syntax.ancestors().last() else {
       return Ok(Self::default());
     };
-    let all: Arc<[Comment]> = process_results(root.descendants_with_tokens(), |elements| {
+    let all: Arc<[Comment]> = process_results(root.try_descendants_with_tokens(), |elements| {
       elements
         .filter(|element| element.kind() == SyntaxKind::COMMENT)
         .map(Comment::from_syntax_element)
         .collect()
     })?;
-    let first_item = process_results(root.descendants(), |mut nodes| nodes.nth(1))?;
+    let first_item = process_results(root.try_descendants(), |mut nodes| nodes.nth(1))?;
     let header_len = first_item.map_or(all.len(), |first| {
       all
         .iter()

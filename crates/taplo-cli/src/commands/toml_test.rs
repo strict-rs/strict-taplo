@@ -143,7 +143,10 @@ impl TomlTestValue<'_> {
       Node::Float(ref float_value) if float_value.value().is_infinite() => float_value
         .syntax()
         .map_or_else(|| float_value.value().to_string(), ToString::to_string),
-      Node::Bool(_) | Node::Integer(_) | Node::Float(_) | Node::Date(_) => serde_json::to_string(&self.node).map_err(S::Error::custom)?,
+      Node::Bool(ref boolean) => boolean.value().to_string(),
+      Node::Integer(ref integer) => integer.value().to_string(),
+      Node::Float(ref number) => number.value().to_string(),
+      Node::Date(ref temporal) => temporal.value().to_string(),
       Node::Table(_) | Node::Array(_) | Node::Invalid(_) => {
         return Err(S::Error::custom("a scalar TOML test label requires a scalar node"));
       }

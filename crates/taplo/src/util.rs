@@ -9,6 +9,7 @@ use rowan::CursorError;
 use rowan::TextRange;
 use rowan::TextSize;
 
+use crate::dom::node::StrRepr;
 use crate::syntax::SyntaxElement;
 use crate::syntax::SyntaxKind;
 use crate::syntax::SyntaxNode;
@@ -25,56 +26,33 @@ pub use escape::escape;
 pub use escape::unescape;
 
 /// TOML character policy applied after lexical tokenization.
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum CharacterPolicy {
-  /// Comment or single-line literal-string characters.
-  CommentOrLiteral,
-  /// Single-line basic-string characters.
-  BasicString,
-  /// Multiline basic-string characters.
-  MultilineBasicString,
-  /// Multiline literal-string characters.
-  MultilineLiteralString,
+  /// Comment text ends before the physical line break.
+  Comment,
+  /// Quoted keys and values retain the representation selected by the lexer.
+  String(StrRepr),
 }
 
-impl CharacterPolicy {
-  /// Return whether one character satisfies this policy.
-  fn permits(self, character: char) -> bool {
-    match self {
-      Self::CommentOrLiteral => character == '\t' || !character.is_control(),
-      Self::BasicString => permits_basic_string(character),
-      Self::MultilineBasicString => permits_multiline_basic_string(character),
-      Self::MultilineLiteralString => is_multiline_whitespace(character) || !character.is_control(),
-    }
-  }
-}
-
-/// Return whether one character is permitted in a single-line basic string.
-fn permits_basic_string(character: char) -> bool {
-  character == '\t'
-    || !(('\u{0000}'..='\u{0008}').contains(&character) || ('\u{000A}'..='\u{001F}').contains(&character) || character == '\u{007F}')
-}
-
-/// Return whether one character is TOML multiline whitespace.
-const fn is_multiline_whitespace(character: char) -> bool {
-  matches!(character, '\t' | '\n' | '\r')
-}
-
-/// Return whether one character is permitted in a multiline basic string.
+/// TOML only restricts ASCII control bytes. Offsets stay relative to the original UTF-8 text.
 #[allow(
   clippy::single_call_fn,
-  reason = "the named rule states the multiline basic-string policy as multiline whitespace plus the basic-string set"
+  reason = "This lexical rule selects physical line endings without emitting parser diagnostics or decoding escapes."
 )]
-fn permits_multiline_basic_string(character: char) -> bool {
-  is_multiline_whitespace(character) || permits_basic_string(character)
-}
-
-/// Return every byte offset whose character violates the selected TOML policy.
 pub(crate) fn validate_characters(source: &str, policy: CharacterPolicy) -> Result<(), Vec<usize>> {
-  let invalid = source
-    .char_indices()
-    .filter_map(|(index, character)| (!policy.permits(character)).then_some(index))
-    .collect::<Vec<_>>();
+  let mut invalid = Vec::new();
+  let mut bytes = source.bytes().enumerate().peekable();
+  while let Some((offset, byte)) = bytes.next() {
+    if !byte.is_ascii_control() || byte == b'\t' {
+      continue;
+    }
+    if matches!(policy, CharacterPolicy::String(StrRepr::MultiLine | StrRepr::MultiLineLiteral))
+      && (byte == b'\n' || byte == b'\r' && bytes.peek().is_some_and(|&(_, next)| next == b'\n'))
+    {
+      continue;
+    }
+    invalid.push(offset);
+  }
   if invalid.is_empty() { Ok(()) } else { Err(invalid) }
 }
 
@@ -136,7 +114,7 @@ pub trait SyntaxExt {
 
 impl SyntaxExt for SyntaxNode {
   fn find_node(&self, offset: TextSize, inclusive: bool) -> Result<Option<SyntaxNode>, CursorError> {
-    process_results(self.descendants(), |descendants| {
+    process_results(self.try_descendants(), |descendants| {
       descendants.skip(1).find(|descendant| {
         let range = descendant.text_range();
         (inclusive && range.contains_inclusive(offset)) || range.contains(offset)
@@ -145,7 +123,7 @@ impl SyntaxExt for SyntaxNode {
   }
 
   fn find(&self, kind: SyntaxKind) -> Result<Option<SyntaxElement>, CursorError> {
-    process_results(self.descendants_with_tokens(), |mut elements| {
+    process_results(self.try_descendants_with_tokens(), |mut elements| {
       elements.find(|element| element.kind() == kind)
     })
   }
@@ -199,42 +177,33 @@ mod tests {
   use super::overlaps;
   use super::try_join_ranges;
   use super::validate_characters;
+  use crate::dom::node::StrRepr;
   use crate::parser::Parse;
   use crate::parser::ParseFailure;
   use crate::parser::parse;
   use crate::syntax::SyntaxKind;
 
-  /// Ordered validation results for every character-policy polarity.
-  type CharacterResults = [Result<(), Vec<usize>>; 8];
   /// Source-range joins and intrinsic overlap predicates.
   type RangeResults = ([Option<TextRange>; 2], [bool; 3]);
 
   #[test]
   fn character_policies_accept_their_whitespace_and_report_exact_invalid_bytes() -> Result<(), impl Debug> {
-    let observed: CharacterResults = [
-      (CharacterPolicy::CommentOrLiteral, "text\t\u{00e9}"),
-      (CharacterPolicy::BasicString, "text\t\u{00e9}"),
-      (CharacterPolicy::MultilineBasicString, "text\t\r\n\u{00e9}"),
-      (CharacterPolicy::MultilineLiteralString, "text\t\r\n\u{00e9}"),
-      (CharacterPolicy::CommentOrLiteral, "a\n\u{0000}"),
-      (CharacterPolicy::BasicString, "a\n\u{007f}"),
-      (CharacterPolicy::MultilineBasicString, "a\n\u{0000}"),
-      (CharacterPolicy::MultilineLiteralString, "a\n\u{0000}"),
-    ]
-    .map(|(policy, source)| validate_characters(source, policy));
-    ensure_eq(
-      observed,
-      [
-        Ok(()),
-        Ok(()),
-        Ok(()),
-        Ok(()),
-        Err(vec![1, 2]),
-        Err(vec![1, 2]),
-        Err(vec![2]),
-        Err(vec![2]),
-      ],
-      "character policies must accept supported whitespace and return every invalid byte in order",
+    let sources = [
+      "text\t\u{00e9}\u{80}\u{9F}", "\u{80}\r\r\n\r", "a\n\0\u{7f}", "text\t\r\n\u{00e9}",
+    ];
+    let line = || [Ok(()), Err(vec![2, 3, 4, 5]), Err(vec![1, 2, 3]), Err(vec![5, 6])];
+    let multiline = || [Ok(()), Err(vec![2, 5]), Err(vec![2, 3]), Ok(())];
+    let cases = [
+      (CharacterPolicy::Comment, line()),
+      (CharacterPolicy::String(StrRepr::Basic), line()),
+      (CharacterPolicy::String(StrRepr::Literal), line()),
+      (CharacterPolicy::String(StrRepr::MultiLine), multiline()),
+      (CharacterPolicy::String(StrRepr::MultiLineLiteral), multiline()),
+    ];
+    ensure_that(
+      cases.map(|(policy, expected)| (policy, expected, sources.map(|source| validate_characters(source, policy)))),
+      "each role retains the offending byte offsets after multibyte text",
+      |observed| observed.iter().all(|case| case.1 == case.2),
     )
     .map(drop)
     .map_err(Box::new)

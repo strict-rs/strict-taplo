@@ -150,6 +150,10 @@ fn lint_result(diagnostics: Vec<LintError>) -> Result<JsValue, JsError> {
 }
 
 /// Install the WebAssembly panic-reporting hook once.
+#[allow(
+  clippy::single_call_fn,
+  reason = "The JavaScript library, CLI, and language server each call initialize when loading their module."
+)]
 #[wasm_bindgen]
 pub fn initialize() {
   console_error_panic_hook::set_once();
@@ -161,6 +165,10 @@ pub fn initialize() {
 ///
 /// Returns [`JsError`] when environment validation, configuration decoding,
 /// parsing, scoped formatting, or JavaScript serialization fails.
+#[allow(
+  clippy::single_call_fn,
+  reason = "Taplo.format calls this export to apply JavaScript options and document scopes to the parsed TOML."
+)]
 #[wasm_bindgen]
 pub fn format(env: JsValue, toml: &str, options: JsValue, config: JsValue) -> Result<String, JsError> {
   let (environment, configuration) = prepared_environment(env, config)?;
@@ -192,6 +200,10 @@ pub fn format(env: JsValue, toml: &str, options: JsValue, config: JsValue) -> Re
 /// The returned promise rejects with a [`JsError`] when environment
 /// validation, configuration decoding, parsing, schema loading, schema
 /// validation, or JavaScript serialization fails.
+#[allow(
+  clippy::single_call_fn,
+  reason = "Taplo.lint awaits the JavaScript promise created here from the local validation future."
+)]
 #[wasm_bindgen]
 pub fn lint(env: JsValue, toml: String, config: JsValue) -> Promise {
   future_to_promise(async move { lint_local(env, toml, config).await.map_err(JsValue::from) })
@@ -269,6 +281,10 @@ fn lint_local(host: JsValue, toml: String, configuration_value: JsValue) -> Loca
 ///
 /// Returns [`JsError`] when parsing, semantic validation, or JSON
 /// serialization fails.
+#[allow(
+  clippy::single_call_fn,
+  reason = "The JavaScript library calls to_json to convert validated TOML to compact JSON text."
+)]
 #[wasm_bindgen]
 pub fn to_json(toml: &str) -> Result<String, JsError> {
   convert::toml_to_json_with_format(toml, convert::JsonFormatting::Compact).map_err(js_error)
@@ -279,6 +295,10 @@ pub fn to_json(toml: &str) -> Result<String, JsError> {
 /// # Errors
 ///
 /// Returns [`JsError`] when JSON decoding or TOML rendering fails.
+#[allow(
+  clippy::single_call_fn,
+  reason = "The JavaScript library calls from_json to render its serialized input as TOML."
+)]
 #[wasm_bindgen]
 pub fn from_json(json: &str) -> Result<String, JsError> {
   convert::json_to_toml(json, false).map_err(js_error)
@@ -292,6 +312,10 @@ pub fn from_json(json: &str) -> Result<String, JsError> {
 /// argument parsing, output, logging initialization, CLI construction, or
 /// command execution fails.
 #[cfg(feature = "cli")]
+#[allow(
+  clippy::single_call_fn,
+  reason = "The Node CLI invokes run_cli with its host callbacks and process arguments and awaits the command result."
+)]
 #[wasm_bindgen]
 pub fn run_cli(env: JsValue, args: JsValue) -> Promise {
   future_to_promise(async move {
@@ -354,6 +378,10 @@ fn run_cli_local(host: JsValue, argument_value: JsValue) -> LocalWasmFuture<'sta
 /// Returns [`JsError`] when host callbacks, output callbacks, HTTP transport,
 /// world state, or logging cannot initialize.
 #[cfg(feature = "lsp")]
+#[allow(
+  clippy::single_call_fn,
+  reason = "TaploLsp.initialize calls create_lsp to bind the local server to JavaScript transport callbacks."
+)]
 #[wasm_bindgen]
 pub fn create_lsp(env: JsValue, lsp_interface: JsValue) -> Result<lsp::TaploWasmLsp, JsError> {
   use taplo_common::log::setup_stderr_logging;

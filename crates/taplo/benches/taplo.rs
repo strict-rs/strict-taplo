@@ -20,7 +20,7 @@ use taplo::parser::parse;
   reason = "the parsing benchmark family remains a named Criterion target grouping comparable parse workloads"
 )]
 fn parsing(criterion: &mut Criterion) -> &mut Criterion {
-  let source = include_str!("../../../test-data/example.toml");
+  let source = include_str!("../test-data/example.toml");
   criterion
     .bench_function("parse taplo syntax", |bencher| bencher.iter(|| parse(black_box(source))))
     .bench_function("parse taplo dom", |bencher| {
@@ -44,7 +44,7 @@ fn parsing(criterion: &mut Criterion) -> &mut Criterion {
   reason = "the formatting benchmark family remains a named Criterion target comparing retained-syntax and source entry points"
 )]
 fn formatting(criterion: &mut Criterion) -> &mut Criterion {
-  let source = include_str!("../../../test-data/example.toml");
+  let source = include_str!("../test-data/example.toml");
 
   let syntax = parse(source).map(Parse::into_syntax);
   criterion
@@ -69,7 +69,7 @@ fn formatting(criterion: &mut Criterion) -> &mut Criterion {
   reason = "the conversion benchmark remains a named Criterion target for the optional Serde-to-DOM pipeline"
 )]
 fn conversion(criterion: &mut Criterion) -> &mut Criterion {
-  let source = include_str!("../../../test-data/example.toml");
+  let source = include_str!("../test-data/example.toml");
   let parsed_json = toml::from_str::<serde_json::Value>(source).map_err(|error| error.to_string());
 
   criterion.bench_function("convert from JSON", |bencher| {

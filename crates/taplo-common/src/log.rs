@@ -132,6 +132,9 @@ pub fn setup_stderr_logging(
 
 /// Install the standard Taplo stderr subscriber with an ordered local drain.
 ///
+/// On `wasm32-unknown-unknown`, span events omit busy and idle durations because the
+/// target has no monotonic clock.
+///
 /// # Errors
 ///
 /// Returns [`EnvironmentError`] when terminal or environment-variable host
@@ -198,7 +201,13 @@ where
   };
 
   let result = if verbose {
-    filtered_registry.with(configured_layer.event_format(event_format)).try_init()
+    // Disable span timing before setting the event formatter so verbose events can
+    // still use a wall clock. Instant::now() panics on bare WebAssembly.
+    let verbose_layer = cfg_select! {
+      all(target_arch = "wasm32", target_os = "unknown") => configured_layer.without_time(),
+      _ => configured_layer,
+    };
+    filtered_registry.with(verbose_layer.event_format(event_format)).try_init()
   } else {
     filtered_registry
       .with(
@@ -286,7 +295,9 @@ mod tests {
       true,
       Some(false),
     );
-    tracing::info!(target: "taplo_common::log::tests", "configured subscriber event");
+    tracing::info_span!("configured span").in_scope(|| {
+      tracing::info!(target: "taplo_common::log::tests", "configured subscriber event");
+    });
     let output = String::from_utf8(environment.stdout());
     let default_environment = TestEnvironment::default();
     let repeated_writer_environment = default_environment.clone();
@@ -304,10 +315,13 @@ mod tests {
     });
     ensure_that(
       (installed, output, repeated, runtime, native),
-      "the first subscriber must emit enabled events and both reinstall paths must retain typed initialization failures",
+      "native verbose logging must emit the event and span durations, and both reinstall paths must retain typed initialization failures",
       |actual| {
         actual.0.is_ok()
-          && actual.1.as_ref().is_ok_and(|text| text.contains("configured subscriber event"))
+          && actual
+            .1
+            .as_ref()
+            .is_ok_and(|text| text.contains("configured subscriber event") && text.contains("time.busy") && text.contains("time.idle"))
           && matches!(&actual.2, Err(EnvironmentError::LoggingInitialization { message }) if !message.is_empty())
           && actual.3.is_ok()
           && matches!(&actual.4, Some(Err(EnvironmentError::LoggingInitialization { message })) if !message.is_empty())

@@ -4,7 +4,7 @@ description  = "Private deterministic host capabilities for Taplo workspace beha
 version      = { workspace = true }
 rust-version = { workspace = true }
 authors      = { workspace = true }
-edition = { workspace = true }
+edition      = { workspace = true }
 license      = { workspace = true }
 repository   = { workspace = true }
 publish      = false
@@ -14,10 +14,10 @@ workspace = true
 
 [dependencies]
 futures             = { workspace = true }
-parking_lot        = { workspace = true }
+parking_lot         = { workspace = true }
 strict-test-support = { workspace = true }
-time               = { workspace = true }
-tokio              = { workspace = true, features = ["io-util"] }
+time                = { workspace = true }
+tokio               = { workspace = true, features = ["io-util"] }
 
 [package.metadata.auto-tag]
 enabled = false

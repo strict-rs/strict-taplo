@@ -1,14 +1,15 @@
 [package]
 name         = "taplo-lsp-async"
-publish      = ["strict"]
+publish      = { workspace = true }
 description  = "Local and concurrent JSON-RPC/LSP server runtimes"
+include      = ["/src/**", "/README.md"]
 version      = { workspace = true }
 categories   = ["asynchronous", "development-tools", "network-programming"]
 keywords     = ["async", "json-rpc", "language-server", "lsp"]
 readme       = "README.md"
 rust-version = { workspace = true }
 authors      = { workspace = true }
-edition = { workspace = true }
+edition      = { workspace = true }
 license      = { workspace = true }
 repository   = { workspace = true }
 
@@ -29,7 +30,7 @@ tokio       = { workspace = true, optional = true }
 tracing     = { workspace = true }
 
 [dev-dependencies]
-proptest = { workspace = true }
+proptest            = { workspace = true }
 strict-test-support = { workspace = true }
 
 # getrandom is not used directly; it is declared to select the JS/web backend for

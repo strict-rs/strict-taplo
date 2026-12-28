@@ -18,7 +18,7 @@ use taplo::parser::parse;
   reason = "the named syntax benchmark is a distinct Criterion registration target for parser-only profiling"
 )]
 fn syntax(criterion: &mut Criterion) -> &mut Criterion {
-  let source = include_str!("../../../test-data/example.toml");
+  let source = include_str!("../test-data/example.toml");
   criterion.bench_function("parse-toml", |bencher| bencher.iter(|| parse(black_box(source))))
 }
 
@@ -28,7 +28,7 @@ fn syntax(criterion: &mut Criterion) -> &mut Criterion {
   reason = "the named DOM benchmark is a distinct Criterion registration target for semantic-tree profiling"
 )]
 fn dom(criterion: &mut Criterion) -> &mut Criterion {
-  let source = include_str!("../../../test-data/example.toml");
+  let source = include_str!("../test-data/example.toml");
   criterion.bench_function("toml-dom", |bencher| bencher.iter(|| parse(black_box(source)).map(Parse::into_dom)))
 }
 

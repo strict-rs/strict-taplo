@@ -100,8 +100,8 @@ enum RangeTask {
 
 /// Precompiled query segment used during one path traversal.
 enum CompiledQuerySegment {
-  /// A key or index rendered as text and matched against a glob.
-  Key(globset::GlobMatcher),
+  /// Keep the compiled pattern out of the space reserved for each exact index.
+  Key(Box<globset::GlobMatcher>),
   /// An exact array index.
   Index(usize),
 }
@@ -302,7 +302,7 @@ impl Node {
       .iter()
       .map(|segment| match *segment {
         KeyOrIndex::Key(ref key) => globset::Glob::new(key.value())
-          .map(|glob| CompiledQuerySegment::Key(glob.compile_matcher()))
+          .map(|glob| CompiledQuerySegment::Key(Box::new(glob.compile_matcher())))
           .map_err(QueryError::from),
         KeyOrIndex::Index(index) => Ok(CompiledQuerySegment::Index(index)),
       })
@@ -929,6 +929,38 @@ mod tests {
               .as_ref()
               .is_err_and(|node| variant_flags(node) == variant_flags(&conversion.1) && node.syntax() == conversion.1.syntax())
         })
+      },
+    )
+    .map(drop)
+    .map_err(Box::new)
+  }
+
+  #[test]
+  fn index_queries_exclude_numeric_keys_while_globs_match_both() -> Result<(), impl Debug> {
+    let observed = parse_dom(
+      "items = [true, false]\nlabels = { 0 = 'zero' }\n",
+      "the mixed path fixture must parse",
+    )
+    .map(|root| {
+      let prefix = Keys::single(Key::new("*"));
+      let matches = [prefix.join(0_usize), prefix.join(Key::new("0"))]
+        .map(|query| root.find_all_matches(&query, false).map(Iterator::collect::<Vec<_>>));
+      (root, matches)
+    });
+    ensure_that(
+      observed,
+      "an index selects only the array slot, while its spelling also matches the table key",
+      |fixture| {
+        let Ok((_, [Ok(ref indexed), Ok(ref textual)])) = *fixture else {
+          return false;
+        };
+        let slot = Keys::single(Key::new("items")).join(0_usize);
+        let label = Keys::single(Key::new("labels")).join(Key::new("0"));
+        indexed.len() == 1
+          && indexed.first().is_some_and(|entry| entry.0 == slot && entry.1.is_bool())
+          && textual.len() == 2
+          && textual.iter().any(|entry| entry.0 == slot && entry.1.is_bool())
+          && textual.iter().any(|entry| entry.0 == label && entry.1.is_str())
       },
     )
     .map(drop)

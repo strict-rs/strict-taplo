@@ -48,7 +48,7 @@ use crate::util::GlobRuleError;
 use crate::util::normalize_str;
 
 /// Default remote schema catalogs.
-pub const DEFAULT_CATALOGS: &[&str] = &["https://json.schemastore.org/api/json/catalog.json"];
+pub const DEFAULT_CATALOGS: &[&str] = &["https://www.schemastore.org/api/json/catalog.json"];
 
 /// A typed failure while building or refreshing schema associations.
 #[derive(Debug, Error)]
@@ -853,7 +853,7 @@ define_catalog_schema_meta! {
 }
 
 /// The `$schema` value every `SchemaStore` catalog must declare.
-pub const SCHEMA_STORE_CATALOG_SCHEMA_URL: &str = "https://json.schemastore.org/schema-catalog.json";
+pub const SCHEMA_STORE_CATALOG_SCHEMA_URL: &str = "https://www.schemastore.org/schema-catalog.json";
 
 /// The `SchemaStore` catalog marker, which only decodes from
 /// [`SCHEMA_STORE_CATALOG_SCHEMA_URL`].
@@ -1196,7 +1196,7 @@ mod tests {
         let Ok(ref actual) = *result else {
           return false;
         };
-        actual.1.as_slice().first_chunk::<6>().is_some_and(|states| {
+        actual.1.first_chunk::<6>().is_some_and(|states| {
           let [ref both, ref absolute, ref empty, ref non_relative, ref non_string, ref body] = *states;
           both.1.is_ok()
             && source_count(&both.2, source::DIRECTIVE) == 1
@@ -1242,7 +1242,7 @@ mod tests {
         url("file:///workspace/deep/value.json")?,
         url("file:///workspace/deep/value.toml")?,
       ];
-      let mut store: SchemaCatalog = serde_json::from_value(json!({"$schema": SCHEMA_STORE_CATALOG_SCHEMA_URL,
+      let mut store: SchemaCatalog = serde_json::from_value(json!({"$schema": "https://www.schemastore.org/schema-catalog.json",
         "schemas": [{"name": "Schema Store", "description": "store entry", "url": schema_url, "fileMatch": ["*.json", "**/*.toml"], "versions": {}}]}))?;
       store.transform_paths();
       let store_rules = catalog_replacements(&catalog_url, &store);

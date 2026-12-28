@@ -8,18 +8,19 @@ This example adds `just x release-notes -- --since <REF>` without changing the `
 
 ## Add the parser dependency
 
-The empty registry already depends on `template-core` and `template-stask`. Add `bpaf` only when the repository gains its first typed extension parser:
+Reuse the dependencies in the independent `stask/Cargo.toml` when adding a command beside the TOML, Wasm, JavaScript, and formatting commands. Keep `publish = false` on the runner. Match the `template-core` release used by `template-stask`. Use the same `bpaf` source as `template-core` so the runner accepts the parser's `OptionParser` type. Use `thiserror` for typed registration errors. Check the selected versions on `cargo-strict` before refreshing `stask/Cargo.lock`. The product's stage does not change these sources.
 
 ```toml
 [dependencies]
-bpaf.workspace = true
-template-core.workspace = true
-template-stask.workspace = true
+bpaf = { version = "0.10.2", registry = "cargo-strict", default-features = false }
+template-core = { version = "0.17.2", registry = "cargo-strict" }
+template-stask = { version = "0.17.2", registry = "cargo-strict" }
+thiserror = { version = "2.1.2", registry = "cargo-strict" }
 ```
 
 ## Register the command
 
-Replace the empty body of `stask/src/extensions.rs` with a typed repository-owned command enum and registry:
+Add the parser, command variant, and handler to the existing registry in `stask/src/extensions.rs`. Keep the existing commands and their tests. The example shows the new command in isolation.
 
 ```rust
 //! Consumer-owned registry for `just x <name>` commands.
@@ -27,21 +28,34 @@ Replace the empty body of `stask/src/extensions.rs` with a typed repository-owne
 use bpaf::Parser as _;
 use bpaf::construct;
 use bpaf::long;
-use template_core::cli::command::CommandSet;
 use template_core::cli::output::plain;
+use template_stask::ExtensionCommandRegistrationError;
+use template_stask::ExtensionCommandSet;
+use template_stask::RegistryError;
 
 /// Arguments accepted by the release-note extension.
 #[derive(Clone, Debug)]
-struct ReleaseNotes {
+pub struct ReleaseNotes {
   /// Base Git reference to compare against.
   since: String,
 }
 
 /// Every repository-specific extension command.
 #[derive(Clone, Debug)]
-enum ProjectCommand {
+pub enum ProjectCommand {
   /// Generate release notes from Git history.
   ReleaseNotes(ReleaseNotes),
+}
+
+/// Registration failures retain the parser or registry that was rejected.
+#[derive(Debug, thiserror::Error)]
+pub enum RegistrationError {
+  /// The release-note parser could not be registered.
+  #[error(transparent)]
+  Parser(Box<ExtensionCommandRegistrationError<ReleaseNotes, ProjectCommand>>),
+  /// The extension router could not be built.
+  #[error(transparent)]
+  Registry(Box<RegistryError<ProjectCommand>>),
 }
 
 /// Build the repository extension registry.
@@ -49,7 +63,7 @@ enum ProjectCommand {
 /// # Errors
 ///
 /// Returns a typed metadata or duplicate-name error before runner construction.
-pub fn commands() -> template_stask::Result<CommandSet> {
+pub fn commands() -> Result<ExtensionCommandSet, RegistrationError> {
   let since = long("since")
     .help("Base Git reference to compare against")
     .argument::<String>("REF")
@@ -63,10 +77,11 @@ pub fn commands() -> template_stask::Result<CommandSet> {
     "Generate release notes from Git history",
     options,
     ProjectCommand::ReleaseNotes,
-  )?;
+  )
+  .map_err(|error| RegistrationError::Parser(Box::new(error)))?;
 
   template_stask::registry(
-    "repository extensions",
+    "strict-taplo extensions",
     vec![release_notes],
     |command, context| match command {
       ProjectCommand::ReleaseNotes(ReleaseNotes {
@@ -77,10 +92,9 @@ pub fn commands() -> template_stask::Result<CommandSet> {
       ))),
     },
   )
+  .map_err(RegistrationError::Registry)
 }
 ```
-
-`template-stask` rejects duplicate nested names before constructing the runner. Its top-level command set contains only `x` and is classified as `StaskExtension`, so a repository extension cannot masquerade as an installed standard command.
 
 ## Run the extension
 

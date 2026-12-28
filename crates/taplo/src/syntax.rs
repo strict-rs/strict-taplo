@@ -162,6 +162,10 @@ enum LexFailure {
 /// Private Logos token vocabulary, intentionally separate from [`SyntaxKind`].
 #[derive(Logos, Debug, Clone, Copy, PartialEq, Eq)]
 #[logos(error = LexFailure)]
+#[logos(subpattern leap_year = "(?:[0-9]{2}(?:0[48]|[2468][048]|[13579][26])|(?:[02468][048]|[13579][26])00)")]
+#[logos(subpattern calendar = r"(?:[0-9]{4}-(?:(?:0[1-9]|1[0-2])-(?:0[1-9]|1\d|2[0-8])|(?:0[13-9]|1[0-2])-(?:29|30)|(?:0[13578]|1[02])-31)|(?&leap_year)-02-29)")]
+#[logos(subpattern clock = r"(?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9](?:[.,][0-9]+)?)?")]
+#[logos(subpattern local = "(?&calendar)(?:T|t| )(?&clock)")]
 enum LexToken {
   /// Spaces or horizontal tabs.
   #[regex(r"([ \t])+")]
@@ -218,16 +222,16 @@ enum LexToken {
   #[regex(r"true|false")]
   Bool,
   /// An offset date-time.
-  #[regex(r#"(?:[1-9]\d\d\d-(?:(?:0[1-9]|1[0-2])-(?:0[1-9]|1\d|2[0-8])|(?:0[13-9]|1[0-2])-(?:29|30)|(?:0[13578]|1[02])-31)|(?:[1-9]\d(?:0[48]|[2468][048]|[13579][26])|(?:[2468][048]|[13579][26])00)-02-29)(?:T|t| )(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:(?:\.|,)\d+)?(?:[Zz]|[+-][01]\d:[0-5]\d)"#)]
+  #[regex(r"(?&local)(?:[Zz]|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])")]
   DateTimeOffset,
   /// A local date-time.
-  #[regex(r#"(?:[1-9]\d\d\d-(?:(?:0[1-9]|1[0-2])-(?:0[1-9]|1\d|2[0-8])|(?:0[13-9]|1[0-2])-(?:29|30)|(?:0[13578]|1[02])-31)|(?:[1-9]\d(?:0[48]|[2468][048]|[13579][26])|(?:[2468][048]|[13579][26])00)-02-29)(?:T|t| )(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:(?:\.|,)\d+)?"#)]
+  #[regex("(?&local)")]
   DateTimeLocal,
   /// A local date.
-  #[regex(r#"(?:[1-9]\d\d\d-(?:(?:0[1-9]|1[0-2])-(?:0[1-9]|1\d|2[0-8])|(?:0[13-9]|1[0-2])-(?:29|30)|(?:0[13578]|1[02])-31)|(?:[1-9]\d(?:0[48]|[2468][048]|[13579][26])|(?:[2468][048]|[13579][26])00)-02-29)"#)]
+  #[regex("(?&calendar)")]
   Date,
   /// A local time.
-  #[regex(r#"(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:(?:\.|,)\d+)?"#)]
+  #[regex("(?&clock)")]
   Time,
   /// An opening square bracket.
   #[token("[")]
@@ -669,6 +673,34 @@ mod tests {
               .as_slice(),
             )
       },
+    )
+    .map(drop)
+    .map_err(Box::new)
+  }
+
+  /// Calendar classification respects all four digits, including leap-year centuries.
+  #[test]
+  fn early_years_require_four_digits_and_a_valid_leap_day() -> Result<(), impl Debug> {
+    let cases = [
+      ("0001-01-01T00:00:00Z", SyntaxKind::DATE_TIME_OFFSET),
+      ("1979-05-27T07:32Z", SyntaxKind::DATE_TIME_OFFSET),
+      ("1979-05-27 07:32-07:00", SyntaxKind::DATE_TIME_OFFSET),
+      ("1979-05-27t07:32", SyntaxKind::DATE_TIME_LOCAL),
+      ("07:32", SyntaxKind::TIME),
+      ("0042-12-31 23:59:59", SyntaxKind::DATE_TIME_LOCAL),
+      ("0004-02-29", SyntaxKind::DATE),
+      ("0400-02-29", SyntaxKind::DATE),
+      ("0800-02-29T00:00:00Z", SyntaxKind::DATE_TIME_OFFSET),
+      ("2000-02-29", SyntaxKind::DATE),
+      ("0001-02-29", SyntaxKind::IDENT),
+      ("0100-02-29", SyntaxKind::IDENT),
+      ("1900-02-29", SyntaxKind::IDENT),
+      ("001-01-01", SyntaxKind::IDENT),
+    ];
+    ensure_that(
+      cases.map(|(text, expected)| (text, kinds(text), expected)),
+      "a zero-padded year may start a date, but invalid dates keep their bare-key interpretation",
+      |cases_with_kinds| cases_with_kinds.iter().all(|case| case.1.as_deref() == Ok([case.2].as_slice())),
     )
     .map(drop)
     .map_err(Box::new)

@@ -3394,15 +3394,16 @@ mod tests {
         else {
           return false;
         };
+        let Err(WorldError::Cache(CacheError::Transport(ref cause))) = *rejected else {
+          return false;
+        };
         committed.is_ok()
           && committed_revisions == (Revision(1), Revision(1))
           && matches!(
-            *rejected,
-            Err(WorldError::Cache(CacheError::Transport(TransportError::Environment(
-              EnvironmentError::MissingCallback {
-                name: "now"
-              }
-            ))))
+            **cause,
+            TransportError::Environment(EnvironmentError::MissingCallback {
+              name: "now"
+            })
           )
           && rejected_revisions == committed_revisions
           && recovered.is_ok()

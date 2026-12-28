@@ -1,12 +1,11 @@
-# Cargo-deny checks published third-party licenses and admits the two configured indexes.
-# Private packages are unpublished or restricted to the strict registry.
+# Public upgrade packages remain subject to the license policy.
 [graph]
 all-features        = true
 no-default-features = true
 
 [licenses]
 confidence-threshold = 0.9
-private = { ignore = true, registries = ["strict"] }
+private = { ignore = true, registries = ["cargo-strict", "strict"] }
 allow = [
   "MIT",
   "MIT-0",
@@ -34,6 +33,8 @@ external-default-features  = "allow"
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = [
+  "https://cargo-strict.snoogans.dev/api/v1/crates/",
+  "https://cargo-upgrade.snoogans.dev/api/v1/crates/",
   "https://cargo.snoogans.dev/api/v1/crates/",
   "https://github.com/rust-lang/crates.io-index",
 ]

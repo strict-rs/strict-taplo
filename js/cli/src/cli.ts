@@ -33,7 +33,7 @@ import { asError, convertEnv, Environment, prepareEnv } from "@taplo/core";
     readFile: path => fsPromise.readFile(path),
     writeFile: (path, content) => fsPromise.writeFile(path, content),
     stderr: process.stderr,
-    stdErrAtty: () => process.stderr.isTTY,
+    stdErrAtty: () => process.stderr.isTTY === true,
     stdin: process.stdin,
     stdout: process.stdout,
     filePathToUrl: filePath => pathToFileURL(filePath).href,

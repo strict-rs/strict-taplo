@@ -32,7 +32,7 @@ Do not use this tree to bypass workspace policy. Every crate compiles under the 
 
 - Use flat Rust module files such as `parser.rs`, `model.rs`, `engine.rs`, or `runner.rs`; do not create `foo/mod.rs`.
 - Keep module names domain-specific once the shape is known. Generic names are acceptable for a first tiny crate, but replace them when they start hiding meaning.
-- Keep test fixtures inside the owning crate, such as `tests/fixtures/` for integration fixtures or a small local helper module beside the tested code. Do not create shared fixture infrastructure until more than one crate needs it.
+- Keep test fixtures inside the owning crate: values in a helper module of the test module that uses them, and files under `tests/fixtures/`. Do not create shared fixture infrastructure until more than one crate needs it.
 - If a crate exposes a binary and a library, make the binary a thin adapter over the library. The library should own behavior; `main.rs` should own argument/environment translation and exit-code mapping.
 
 ## Public API and errors
@@ -45,7 +45,7 @@ Do not use this tree to bypass workspace policy. Every crate compiles under the 
 ## Testing
 
 - Every crate should include at least one small test that demonstrates core behavior and one test that captures an important edge case or rejected input.
-- Put unit tests inside the same source file as the code they cover. Use integration tests when exercising public crate behavior, binary behavior, fixture-driven flows, or cross-module contracts.
+- Put each test inside the source file of the module that it covers, and a test of several modules one level up, in the source file of the module that can reach all of them. This includes tests of public crate behavior, fixture-driven flows, and contracts between modules.
 - Return the concrete native assertion failure from each test, such as `Result<(), strict_test_support::ComparisonFailure<PathBuf, PathBuf>>`, or compose heterogeneous failures in a test-owned `thiserror` enum. The `strict-test-support` `src/lib.rs` module docs own the vocabulary and fixture contracts; apply the root testing contract when retaining subjects, fixture owners, and batch outcomes. Declare `strict-test-support` once in the root `[workspace.dependencies]`, then add `strict-test-support.workspace = true` under `[dev-dependencies]`. Keep other fixtures crate-local.
 - Prefer tiny hand-written fixtures. Large copied fixtures are acceptable only when the exact external shape matters; in that case, document where the fixture came from and why it is representative.
 - Expand tests before widening the public API or adding downstream callers.

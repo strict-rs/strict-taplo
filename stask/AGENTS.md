@@ -8,6 +8,8 @@ The local `stask` is the consumer-compiled repository-specific extension seam be
 
 ## Role of This Crate
 
+- Set `publish = false` and declare a separate `[workspace]` in `stask/Cargo.toml`. Select that manifest in the Cargo alias. The runner owns its lockfile, patches, strict lints, and Clippy configuration at every product stage.
+- Use the published `template-stask` from `cargo-strict` in external runners. Keep dependencies used only by tests under `[dev-dependencies]`. Preserve the repository's commands, handlers, and invocation guard when updating the scaffold.
 - `src/main.rs` is a thin process entrypoint into the guarded extension runner.
 - `src/lib.rs` exposes the repository's local extension composition.
 - `src/extensions.rs` registers only commands unique to this repository beneath the single `x` surface.
@@ -52,9 +54,9 @@ Keep extensions idempotent where they maintain files. Validate every target path
 
 ## Errors and Output
 
-Keep a source-preserving, `#[non_exhaustive]`, `thiserror`-based `XtaskError` and a local `Result<T>` alias when repository extensions need domain failures. Wrap lower-domain errors transparently; do not convert them to strings or ad-hoc `io::Error` values.
+Return `template_stask::RegistryResult<()>` from an empty registry. A populated registry must retain the rejected command and native cause. Keep `ExtensionCommandRegistrationError` and `RegistryError` distinct and pass the complete registration result to `template_stask::run_with_extensions`.
 
-Adapt extension errors into the core runner only at command registration. Every public fallible function documents its errors.
+Keep execution failures separate from registration. Use a typed command error for domain failures and preserve the original source. Document the errors of each public fallible function.
 
 Write user-visible output through `CommandContext::output()` and semantic roles such as `ok`, `info`, `warn`, `error`, `debug`, `probe`, and `skip`. Keep output stable and avoid raw ANSI or direct `println!`/`eprintln!` calls.
 
@@ -74,7 +76,7 @@ Use `template_core::testing` recording capabilities for reusable runner observat
 
 ## Visibility and Dead Code
 
-Expose only the local composition function and extension types required by the binary or integration tests. Before deleting an apparently unused seam, check the binary, root `just x` recipe, public registry contract, downstream consumer examples, and feature-gated test façade. Remove proven obsolete handlers, parsers, errors, tests, and dependencies together; do not leave ghost extension code behind.
+Expose only the local composition function and extension types required by the binary. Before deleting an apparently unused seam, check the binary, root `just x` recipe, public registry contract, downstream consumer examples, and feature-gated test façade. Remove proven obsolete handlers, parsers, errors, tests, and dependencies together; do not leave ghost extension code behind.
 
 ## Boundaries
 

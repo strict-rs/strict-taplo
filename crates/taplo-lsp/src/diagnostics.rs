@@ -506,16 +506,13 @@ mod tests {
       let Ok(ref diagnostics) = fixture.1 else {
         return false;
       };
-      case.0.map_or_else(
-        || diagnostics.is_empty(),
-        |prefix| {
-          diagnostics
-            .iter()
-            .filter(|diagnostic| diagnostic.message.starts_with(prefix))
-            .map(|diagnostic| diagnostic.severity)
-            .eq([Some(DiagnosticSeverity::ERROR)])
-        },
-      )
+      case.0.map_or(diagnostics.is_empty(), |prefix| {
+        diagnostics
+          .iter()
+          .filter(|diagnostic| diagnostic.message.starts_with(prefix))
+          .map(|diagnostic| diagnostic.severity)
+          .eq([Some(DiagnosticSeverity::ERROR)])
+      })
     };
     ensure_that(
       observed,

@@ -1,0 +1,38 @@
+# Cargo config for this workspace.
+#
+# Aliases here become `cargo <alias>` subcommands usable anywhere inside the
+# workspace. Toolchain switches (`+nightly`) cannot live in aliases — put those
+# in the justfile.
+
+[alias]
+# Repository-specific extensions live in the `stask` crate. `cargo stask x`
+# expands to `cargo run --manifest-path stask/Cargo.toml --target-dir target -- x`,
+# which selects the runner by its manifest instead of by root workspace membership and
+# builds it into the root `target/`. Both paths resolve against the current directory,
+# so run it from the repository root, as `just x` does. Standard workflows use the
+# installed `template` binary instead.
+stask = ["run", "--manifest-path", "stask/Cargo.toml", "--target-dir", "target", "--"]
+
+# Low-level primitives used by both stask and humans.
+xtest   = ["test", "--workspace", "--all-targets", "--all-features"]
+xcheck  = ["check", "--workspace", "--all-targets", "--all-features"]
+xclippy = ["clippy", "--workspace", "--all-targets", "--all-features"]
+xdoc    = ["doc", "--workspace", "--all-features", "--no-deps"]
+xbuild  = ["build", "--workspace", "--all-targets", "--all-features", "--release"]
+
+[build]
+# Shared compiler flags for every workspace compilation.
+rustflags = ["--cfg=tokio_unstable"]
+
+[term]
+verbose = false
+color   = "auto"
+
+# Future-expansion examples (commented; uncomment and edit as needed):
+#
+# [target.x86_64-unknown-linux-gnu]
+# linker = "clang"
+# rustflags = ["-C", "link-arg=-fuse-ld=mold"]
+#
+# [registries.crates-io]
+# protocol = "sparse"

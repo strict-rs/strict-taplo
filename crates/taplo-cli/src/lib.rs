@@ -52,8 +52,6 @@ pub mod printing;
 
 #[cfg(test)]
 mod test_support;
-#[cfg(test)]
-mod tests;
 
 /// Test-target environment adapter around the shared deterministic host.
 #[cfg(test)]

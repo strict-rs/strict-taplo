@@ -37,9 +37,9 @@ pub const DEFAULT_CACHE_EXPIRATION_TIME: Duration = Duration::from_mins(10);
 /// A typed schema-cache failure.
 #[derive(Debug, Error)]
 pub enum CacheError {
-  /// A transport or host operation failed.
+  /// A transport or host operation failed. The boxed cause retains the original failure.
   #[error(transparent)]
-  Transport(#[from] TransportError),
+  Transport(Box<TransportError>),
   /// A disk-cache operation was requested without a configured root.
   #[error("schema cache path is not configured")]
   PathNotConfigured,
@@ -79,6 +79,12 @@ pub enum CacheError {
     #[source]
     source: serde_json::Error,
   },
+}
+
+impl From<TransportError> for CacheError {
+  fn from(source: TransportError) -> Self {
+    Self::Transport(Box::new(source))
+  }
 }
 
 /// Expiration durations for the in-memory and disk-backed schema stores.
@@ -389,6 +395,7 @@ fn expiration_deadline(now: OffsetDateTime, duration: Duration) -> OffsetDateTim
 #[cfg(test)]
 mod tests {
   use std::fmt::Debug;
+  use std::io::ErrorKind;
   use std::path::PathBuf;
   use std::sync::Arc;
   use std::time::Duration;
@@ -404,8 +411,10 @@ mod tests {
   use super::CacheError;
   use super::CachedJson;
   use super::cache_hash;
+  use crate::environment::EnvironmentError;
   use crate::environment::LocalEnvironment as _;
   use crate::schema::transport::OfflineSchemaTransport;
+  use crate::schema::transport::TransportError;
   use crate::test_support::TestEnvironment;
 
   /// Parse the shared cache fixture URL without erasing its native failure.
@@ -454,7 +463,10 @@ mod tests {
               .as_ref()
               .is_ok_and(|cached| actual.2.as_ref().is_ok_and(|address| &cached.url == address) && cached.value == *actual.3)
           })
-          && io.8.is_err()
+          && matches!(io.8, Err(CacheError::Transport(ref cause))
+            if matches!(**cause, TransportError::Environment(EnvironmentError::Io {
+              operation: "write_file", ref path, ref source,
+            }) if path == &io.5 && source.kind() == ErrorKind::PermissionDenied))
       },
     )
     .map(drop)

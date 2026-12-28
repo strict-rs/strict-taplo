@@ -449,7 +449,7 @@ impl DomBuilder {
     while syntax.kind() == VALUE {
       let Some(child) = syntax
         .as_node()
-        .map(rowan::SyntaxNode::first_child_or_token)
+        .map(rowan::SyntaxNode::try_first_child_or_token)
         .transpose()?
         .flatten()
       else {
@@ -552,7 +552,7 @@ impl DomBuilder {
     };
 
     let mut current = root.clone();
-    for step in root_syntax.children() {
+    for step in root_syntax.try_children() {
       let child = step?;
       match child.kind() {
         TABLE_HEADER => {
@@ -910,12 +910,8 @@ impl DomBuilder {
 
   /// Decode one string token.
   fn string_from_syntax(&mut self, syntax: SyntaxElement) -> NodeId {
-    let repr = match syntax.kind() {
-      STRING => StrRepr::Basic,
-      MULTI_LINE_STRING => StrRepr::MultiLine,
-      STRING_LITERAL => StrRepr::Literal,
-      MULTI_LINE_STRING_LITERAL => StrRepr::MultiLineLiteral,
-      _ => return self.invalid_unexpected(syntax),
+    let Some(repr) = StrRepr::from_syntax(syntax.kind()) else {
+      return self.invalid_unexpected(syntax);
     };
     let decoded = token_text(&syntax).and_then(|text| decode_string(text, repr));
     match decoded {
@@ -1035,10 +1031,10 @@ fn syntax_green_guards(syntax: &SyntaxElement) -> Result<VecDeque<GreenNode>, Cu
   let Some(root) = syntax.ancestors().last() else {
     return Ok(VecDeque::new());
   };
-  process_results(root.preorder(), |events| {
+  process_results(root.try_preorder(), |events| {
     events
       .filter_map(|event| match event {
-        WalkEvent::Enter(node) => Some(node.green().clone()),
+        WalkEvent::Enter(node) => Some(node.green().to_owned()),
         WalkEvent::Leave(_) => None,
       })
       .collect()
@@ -1050,7 +1046,7 @@ fn child_nodes(syntax: &SyntaxElement) -> Result<Vec<SyntaxElement>, CursorError
   let Some(node) = syntax.as_node() else {
     return Ok(Vec::new());
   };
-  node.children().map(|step| step.map(SyntaxElement::from)).collect()
+  node.try_children().map(|step| step.map(SyntaxElement::from)).collect()
 }
 
 /// Step to the first child node of one syntax element.
@@ -1058,7 +1054,7 @@ fn first_child_node(syntax: &SyntaxElement) -> Result<Option<SyntaxNode>, Cursor
   let Some(node) = syntax.as_node() else {
     return Ok(None);
   };
-  node.first_child()
+  node.try_first_child()
 }
 
 /// Decode keys from one `KEY` syntax node.
@@ -1071,7 +1067,7 @@ fn build_keys_from_syntax(syntax: &SyntaxElement) -> Result<Vec<BuildKey>, Curso
   let Some(node) = syntax.as_node() else {
     return Ok(Vec::new());
   };
-  process_results(node.children_with_tokens(), |children| {
+  process_results(node.try_children_with_tokens(), |children| {
     children.filter(|child| child.kind() == IDENT).map(key_from_syntax).collect()
   })
 }
@@ -1084,7 +1080,7 @@ fn entry_parts(syntax: &SyntaxElement) -> Result<EntryParts, CursorError> {
   let Some(key_node) = first_child_node(syntax)? else {
     return Ok((Vec::new(), None));
   };
-  let entry_value = key_node.next_sibling()?.map(SyntaxElement::from);
+  let entry_value = key_node.try_next_sibling()?.map(SyntaxElement::from);
   let keys = build_keys_from_syntax(&key_node.into())?;
   Ok((keys, entry_value))
 }
@@ -1299,15 +1295,28 @@ fn decode_radix(text: &str, prefix: &str, radix: u32) -> Result<IntegerValue, De
   reason = "the named decoder centralizes TOML spelling normalization and value-kind-specific time parsing"
 )]
 fn decode_date_time(text: &str, kind: SyntaxKind) -> Result<DateTimeValue, DecodeFailure> {
-  let normalized = text
-    .chars()
-    .map(|character| match character {
+  // TOML permits a clock ending at the minute. Expand it for the time parser
+  // without changing the syntax token or confusing a zone offset with seconds.
+  let minute_end = if kind == TIME {
+    "hh:mm".len()
+  } else {
+    "yyyy-mm-ddThh:mm".len()
+  };
+  let mut normalized = String::with_capacity(text.len());
+  for (index, character) in text.char_indices() {
+    if index == minute_end && matches!(character, 'Z' | 'z' | '+' | '-') {
+      normalized.push_str(":00");
+    }
+    normalized.push(match character {
       ' ' | 't' => 'T',
       'z' => 'Z',
       ',' => '.',
       other => other,
-    })
-    .collect::<String>();
+    });
+  }
+  if text.len() == minute_end {
+    normalized.push_str(":00");
+  }
 
   match kind {
     DATE_TIME_OFFSET => OffsetDateTime::parse(&normalized, &Rfc3339)

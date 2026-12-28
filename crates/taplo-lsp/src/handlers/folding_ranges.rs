@@ -103,14 +103,14 @@ fn create_folding_ranges(syntax: &SyntaxNode, mapper: &Mapper) -> Result<Vec<Fol
   let mut comment_start = None;
   let mut last_comment = None;
 
-  for step in syntax.children_with_tokens() {
+  for step in syntax.try_children_with_tokens() {
     let element = step?;
     if matches!(element.kind(), TABLE_HEADER | TABLE_ARRAY_HEADER) {
       flush_comment_block(mapper, &mut comment_start, &mut last_comment, &mut ranges)?;
       let Some(header) = element.as_node() else {
         continue;
       };
-      let Some(key_syntax) = header.first_child()? else {
+      let Some(key_syntax) = header.try_first_child()? else {
         continue;
       };
       let key = Keys::from_syntax(&key_syntax.into())?;
@@ -199,7 +199,7 @@ fn close_completed_table_headers(
             `create_folding_ranges` maintains across top-level elements"
 )]
 fn collect_multiline_value_ranges(node: &SyntaxNode, mapper: &Mapper, ranges: &mut Vec<FoldingRange>) -> Result<(), FoldingRangeError> {
-  for step in node.descendants_with_tokens() {
+  for step in node.try_descendants_with_tokens() {
     let Some(source_range) = multiline_value_range(&step?)? else {
       continue;
     };
@@ -221,7 +221,7 @@ fn multiline_value_range(element: &SyntaxElement) -> Result<Option<TextRange>, C
     if array.kind() != ARRAY {
       return Ok(None);
     }
-    let spans_lines = process_results(array.descendants_with_tokens(), |mut descendants| {
+    let spans_lines = process_results(array.try_descendants_with_tokens(), |mut descendants| {
       descendants.any(|descendant| descendant.kind() == NEWLINE)
     })?;
     return Ok(spans_lines.then(|| array.text_range()));
