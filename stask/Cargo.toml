@@ -21,13 +21,13 @@ path = "src/main.rs"
 
 [dependencies]
 bpaf            = { version = "0.10.2", registry = "cargo-strict", default-features = false }
-strict-standard = { version = "0.5.4", registry = "cargo-strict" }
-template-core   = { version = "0.17.2", registry = "cargo-strict" }
-template-stask  = { version = "0.17.2", registry = "cargo-strict" }
+strict-standard = { version = "0.6.0", registry = "cargo-strict" }
+template-core   = { version = "0.18.0", registry = "cargo-strict" }
+template-stask  = { version = "0.18.0", registry = "cargo-strict" }
 thiserror       = { version = "2.1.2", registry = "cargo-strict" }
 
 [dev-dependencies]
-strict-test-support = { version = "0.5.4", registry = "cargo-strict" }
+strict-test-support = { version = "0.6.0", registry = "cargo-strict" }
 
 [workspace]
 resolver = "3"
@@ -37,12 +37,6 @@ proc-macro2 = { version = "1.0.114", registry = "cargo-upgrade" }
 quote       = { version = "1.0.50", registry = "cargo-upgrade" }
 syn         = { version = "3.0.15", registry = "cargo-upgrade" }
 thiserror   = { version = "2.1.3", registry = "cargo-strict" }
-
-# Template 0.17 uses the previous parser line privately. Drop these redirects
-# together when template-core and template-stask move to 0.18.
-[patch.strict]
-logos     = { version = "0.17.3", registry = "cargo-strict" }
-thiserror = { version = "2.1.3", registry = "cargo-strict" }
 
 [lints.rust]
 unsafe_code                            = "forbid"

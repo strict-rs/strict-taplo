@@ -1,6 +1,6 @@
 # Clippy thresholds and disallowed-lists. Lint levels themselves live in
-# `[workspace.lints.clippy]` in Cargo.toml. For the full reference of every
-# configurable key, see `template-clippy.toml`.
+# `[lints.clippy]` in this runner's Cargo.toml. For the full reference of every
+# configurable key, see `../template-clippy.toml`.
 #
 # No `msrv` pin: this template tracks rolling stable. Clippy defaults to the
 # active toolchain's feature set, which is what we want.
@@ -15,12 +15,12 @@ allow-print-in-tests            = false
 allow-indexing-slicing-in-tests = false
 allow-useless-vec-in-tests      = false
 
-# The strict parser stack has moved to `syn` 3, while platform and proc-macro
-# transitive dependencies still legitimately carry `syn` 2. `strict-windows`
-# intentionally consumes the current `windows-rs` source while published
-# platform dependencies still require their older `windows-*` release lines.
-# Keep these narrow duplicates explicit until those external lines converge.
+# Only catalog allowances for packages reachable from this runner apply here.
 allowed-duplicate-crates = [
+  "lock_api",
+  "parking_lot",
+  "parking_lot_core",
+  "redox_syscall",
   "syn",
   "windows-link",
   "windows-sys",

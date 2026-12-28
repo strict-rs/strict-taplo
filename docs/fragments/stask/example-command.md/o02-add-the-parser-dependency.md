@@ -5,7 +5,7 @@ Reuse the dependencies in the independent `stask/Cargo.toml` when adding a comma
 ```toml
 [dependencies]
 bpaf = { version = "0.10.2", registry = "cargo-strict", default-features = false }
-template-core = { version = "0.17.2", registry = "cargo-strict" }
-template-stask = { version = "0.17.2", registry = "cargo-strict" }
+template-core = { version = "0.18.0", registry = "cargo-strict" }
+template-stask = { version = "0.18.0", registry = "cargo-strict" }
 thiserror = { version = "2.1.2", registry = "cargo-strict" }
 ```

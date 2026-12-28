@@ -30,9 +30,6 @@ cov/
 # Rustfmt backup
 **/*.bk
 
-# Track the product and runner lockfiles separately.
-Cargo.lock
-
 # Editor / IDE
 .idea/
 .vscode/
